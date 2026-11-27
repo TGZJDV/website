@@ -11,6 +11,10 @@ dist/
 .env
 .env.local
 
+# 本地临时凭据（Cloudflare API Token 等，切勿提交）
+.cf-token
+uapi.properties
+
 # 日志
 *.log
 .DS_Store
