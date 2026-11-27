@@ -24,6 +24,46 @@ export interface AdminUser {
   created_at: string;
 }
 
+/** 管理端歌曲列表项（歌曲标签区块用） */
+export interface AdminSong {
+  id: number;
+  title: string;
+  artist: string;
+  genre: string;
+  cover_key: string | null;
+  audio_key: string;
+  duration: number;
+  created_at: string;
+  uploader_name: string;
+}
+
+/** 服务端解析出的音频标签（只包含解析到的字段） */
+export interface ParsedAudioTags {
+  title?: string;
+  artist?: string;
+  album?: string;
+  genre?: string;
+  year?: string;
+  track?: string;
+  coverMime?: string;
+  /** 转存到 OSS 的封面 key（PATCH 时回传） */
+  coverKey?: string;
+  /** 封面短期预签名预览地址（仅用于展示，不要回传） */
+  coverUrl?: string;
+}
+
+/** POST /admin/songs/:id/fetch-tags 的响应 */
+export interface FetchTagsResult {
+  success: boolean;
+  current: {
+    title: string;
+    artist: string;
+    genre: string;
+    cover_key: string | null;
+  };
+  parsed: ParsedAudioTags;
+}
+
 export interface Song {
   id: number;
   title: string;

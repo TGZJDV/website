@@ -1,4 +1,15 @@
-import type { Song, SongListResponse, Playlist, Comment, GenreCount, User, AdminUser, ClientRelease } from './types';
+import type {
+  Song,
+  SongListResponse,
+  Playlist,
+  Comment,
+  GenreCount,
+  User,
+  AdminUser,
+  AdminSong,
+  FetchTagsResult,
+  ClientRelease,
+} from './types';
 
 // 后端 API 基础地址：可通过环境变量覆盖
 export const API_URL = (import.meta.env.VITE_API_URL as string) || '/api';
@@ -250,6 +261,30 @@ export const adminApi = {
     }),
   deleteUser: (id: number) =>
     request<{ success: boolean }>(`/admin/users/${id}`, { method: 'DELETE' }),
+
+  // ---------- 歌曲标签 ----------
+  /** 管理端歌曲列表（分页 / 搜索） */
+  listSongs: (params: { q?: string; page?: number; limit?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set('q', params.q);
+    search.set('page', String(params.page || 1));
+    search.set('limit', String(params.limit || 20));
+    return request<{ success: boolean; total: number; songs: AdminSong[] }>(
+      `/admin/songs?${search.toString()}`
+    );
+  },
+  /** 读取服务端标签（服务端 Range 取音频前 512KB 解析 ID3/FLAC） */
+  fetchSongTags: (id: number) =>
+    request<FetchTagsResult>(`/admin/songs/${id}/fetch-tags`, { method: 'POST' }),
+  /** 应用选中的标签字段（只发选中的字段） */
+  updateSongTags: (
+    id: number,
+    data: { title?: string; artist?: string; genre?: string; coverKey?: string | null }
+  ) =>
+    request<{ success: boolean; song: Song }>(`/admin/songs/${id}/tags`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
 };
 
 // ---------- 客户端下载 ----------

@@ -264,6 +264,78 @@ export class S3Storage {
     if (!res.ok) return null;
     return res.text();
   }
+
+  /**
+   * 服务器端按 Range 读取对象**前部**字节（解析音频标签用，避免整包下载）。
+   * 返回字节 + 是否被截断（文件比 maxBytes 大，即拿到的不是完整文件）。
+   * OSS 返回 Content-Disposition: attachment 不影响这里的服务端 fetch 取字节。
+   */
+  async getHead(
+    key: string,
+    maxBytes = 512 * 1024
+  ): Promise<{ bytes: Uint8Array; truncated: boolean } | null> {
+    return this.getRange(key, `bytes=0-${Math.max(0, maxBytes - 1)}`, maxBytes);
+  }
+
+  /** 服务器端读取对象**末尾** n 字节（ID3v1 标签在文件尾部） */
+  async getTail(key: string, n = 128): Promise<Uint8Array | null> {
+    const res = await fetch(await this.getSignedUrl(key, 600), {
+      headers: { Range: `bytes=-${n}` },
+    });
+    if (res.status !== 206) return null; // 仅部分内容响应才可确认取到的是文件末尾
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length === 0) return null;
+    return buf.length > n ? buf.subarray(buf.length - n) : buf;
+  }
+
+  /**
+   * 发起一次 Range 请求并累计最多 maxBytes 字节。
+   * 服务端若不支持 Range（返回 200 整个文件），这里也会在 maxBytes 处主动截断，
+   * 并通过 truncated 标记告知调用方。
+   */
+  private async getRange(
+    key: string,
+    range: string,
+    maxBytes: number
+  ): Promise<{ bytes: Uint8Array; truncated: boolean } | null> {
+    const res = await fetch(await this.getSignedUrl(key, 600), { headers: { Range: range } });
+    if (!res.ok && res.status !== 206) return null;
+
+    const contentLength = Number(res.headers.get('content-length') || 0);
+    const reader = res.body?.getReader();
+    if (!reader) {
+      const buf = new Uint8Array(await res.arrayBuffer());
+      const truncated = buf.length > maxBytes || contentLength > maxBytes;
+      return { bytes: buf.length > maxBytes ? buf.subarray(0, maxBytes) : buf, truncated };
+    }
+
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let truncated = false;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.length === 0) continue;
+      if (total + value.length >= maxBytes) {
+        chunks.push(value.subarray(0, maxBytes - total));
+        total = maxBytes;
+        truncated = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(value);
+      total += value.length;
+    }
+    if (!truncated && contentLength > total) truncated = true;
+
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return { bytes, truncated };
+  }
 }
 
 /** 便捷工厂：从 env 构造 S3 兼容存储 */
