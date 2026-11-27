@@ -280,6 +280,109 @@ data class AdminApplyOnlineTagsRequest(
     val apply: AdminOnlineApplyFlags = AdminOnlineApplyFlags(),
 )
 
+// ---------- 歌词来源切换 ----------
+// GET  /songs/{id}/lyric-candidates  （登录即可，人人可预览）
+// POST /admin/songs/{id}/lyric       （管理员保存）
+// current.lyricsKey 服务端是 camelCase，candidates[] 里也全是驼峰，故无需蛇形别名。
+
+/** 服务端当前歌词（数据库 lyrics_key 指向的 OSS 文本；没有则为 null） */
+@Serializable
+data class LyricCurrent(
+    val lyricsKey: String? = null,
+    val lrc: String? = null,
+)
+
+/**
+ * 一条歌词候选。
+ *
+ * @param source embedded（音频内嵌）/ netease / netease-translation / stored（当前使用）
+ * @param synced 歌词是否带 [mm:ss] 时间轴
+ */
+@Serializable
+data class LyricCandidate(
+    val id: String = "",
+    val source: String = "stored",
+    val title: String = "",
+    val subtitle: String? = null,
+    val lrc: String = "",
+    val synced: Boolean = false,
+)
+
+@Serializable
+data class LyricCandidatesResponse(
+    val success: Boolean = true,
+    val current: LyricCurrent = LyricCurrent(),
+    val candidates: List<LyricCandidate> = emptyList(),
+)
+
+/** POST /admin/songs/{id}/lyric 请求体：客户端把选中的歌词原文原样回传 */
+@Serializable
+data class LyricSaveRequest(val lrc: String)
+
+// ---------- 管理员：导入在线歌曲 ----------
+// GET  /admin/import/search?q=&source=&page=
+// POST /admin/import/preview  body {source, sourceId}
+// POST /admin/import/save     body {source, sourceId, saveLyric}
+
+@Serializable
+data class ImportCandidate(
+    val sourceId: Long = 0L,
+    val title: String = "",
+    val artist: String = "",
+    val album: String? = null,
+    val durationMs: Long? = null,
+    val coverUrl: String? = null,
+)
+
+@Serializable
+data class ImportSearchResponse(
+    val success: Boolean = true,
+    val source: String = "netease",
+    val query: String = "",
+    val candidates: List<ImportCandidate> = emptyList(),
+)
+
+@Serializable
+data class ImportPreviewRequest(
+    @SerialName("source") val source: String = "netease",
+    val sourceId: Long = 0L,
+)
+
+/**
+ * 预览结果：取音源直链 + 是否已在曲库（不落库）。
+ *
+ * @param audioUrl 为 null = 无可用音源（VIP/版权限制），客户端要禁用保存
+ * @param existingSongId 非 null = 曲库已有同名歌曲，也要禁用保存
+ */
+@Serializable
+data class ImportPreviewResponse(
+    val success: Boolean = true,
+    val source: String = "netease",
+    val sourceId: Long = 0L,
+    val title: String = "",
+    val artist: String = "",
+    val album: String? = null,
+    val durationMs: Long? = null,
+    val coverUrl: String? = null,
+    val audioUrl: String? = null,
+    val br: Int? = null,
+    val sizeBytes: Long? = null,
+    val existingSongId: Int? = null,
+)
+
+@Serializable
+data class ImportSaveRequest(
+    @SerialName("source") val source: String = "netease",
+    val sourceId: Long = 0L,
+    val saveLyric: Boolean = true,
+)
+
+@Serializable
+data class ImportSaveResponse(
+    val success: Boolean = true,
+    val song: AdminSongItem = AdminSongItem(),
+)
+
 // ---------- 请求体 ----------
 
 @Serializable

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -82,6 +83,8 @@ fun MeScreen(
     onLogin: () -> Unit,
     onUpload: () -> Unit,
     onAdmin: () -> Unit,
+    /** 管理员：导入在线歌曲 */
+    onImportSong: () -> Unit,
     onSongDetail: (Int) -> Unit,
     onOpenPlaylist: (Int) -> Unit,
     onEqualizer: () -> Unit,
@@ -241,6 +244,33 @@ fun MeScreen(
                         Spacer(Modifier.width(4.dp))
                         Text("管理后台")
                     }
+                }
+            }
+        }
+
+        // 管理员：导入在线歌曲（搜索网易云 → 试听 → 保存入库）
+        if (user!!.isAdmin == 1) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .glassPanel(RoundedCornerShape(14.dp))
+                        .bouncyClickable { onImportSong() }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = AppPrimary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("🌐 导入在线歌曲", fontWeight = FontWeight.SemiBold, color = AppText)
+                        Text(
+                            "搜网易云 · 试听 · 保存到曲库",
+                            color = AppMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppMuted)
                 }
             }
         }

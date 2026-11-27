@@ -1,5 +1,6 @@
 package com.tgzjdv.music.ui.screens
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,6 +59,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,16 +67,21 @@ import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.tgzjdv.music.data.ApiClient
+import com.tgzjdv.music.data.LyricCandidate
 import com.tgzjdv.music.playback.LrcLine
 import com.tgzjdv.music.playback.LrcParser
 import com.tgzjdv.music.playback.PlayerManager
 import com.tgzjdv.music.playback.SleepTimerStore
 import com.tgzjdv.music.session.AppSession
 import com.tgzjdv.music.ui.components.GlassIconButton
+import com.tgzjdv.music.ui.components.LyricCandidateUi
+import com.tgzjdv.music.ui.components.LyricPreviewBar
+import com.tgzjdv.music.ui.components.LyricSourcePanel
 import com.tgzjdv.music.ui.components.SleepTimerPanel
 import com.tgzjdv.music.ui.components.SongCover
 import com.tgzjdv.music.ui.components.glassCircle
 import com.tgzjdv.music.ui.components.glassPanel
+import com.tgzjdv.music.ui.components.lyricSourceLabel
 import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
 import com.tgzjdv.music.ui.theme.AppSurface
@@ -83,6 +92,25 @@ import com.tgzjdv.music.ui.theme.LocalGlassBackdrop
 import com.tgzjdv.music.util.formatDurationMs
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+
+/** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
+private const val MAX_LYRIC_PREVIEW_LINES = 500
+
+/**
+ * 歌词预览态：**只影响播放页 UI，不写服务器**。
+ *
+ * lines 在点选候选时解析并截断到 [MAX_LYRIC_PREVIEW_LINES] 一次算好，
+ * 而不是每次重组（播放进度每 500ms 刷新）都重新解析几十 KB 文本。
+ */
+private data class LyricPreviewState(
+    val candidateId: String,
+    val sourceLabel: String,
+    /** 候选原文，管理员「保存到服务器」时原样回传 */
+    val raw: String,
+    val timed: Boolean,
+    val lines: List<LrcLine>,
+    val totalLines: Int,
+)
 
 /** 全屏播放页：封面 + LRC 歌词同步 + 控制 */
 @Composable
@@ -101,6 +129,16 @@ fun NowPlayingScreen(
 
     var lyrics by remember { mutableStateOf<List<LrcLine>>(emptyList()) }
     var lyricsLoading by remember { mutableStateOf(false) }
+    // 歌词来源面板 / 预览态（纯 UI 层：预览不写服务器，切歌或保存后清空）
+    var showLyricSources by remember { mutableStateOf(false) }
+    var lyricCandidatesLoading by remember { mutableStateOf(false) }
+    var lyricCandidates by remember { mutableStateOf<List<LyricCandidateUi>>(emptyList()) }
+    var lyricCandidatesError by remember { mutableStateOf<String?>(null) }
+    var lyricPreview by remember { mutableStateOf<LyricPreviewState?>(null) }
+    var savingLyric by remember { mutableStateOf(false) }
+    // 管理员保存成功后 +1，触发重新拉取服务器歌词
+    var lyricReloadKey by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
     // 收藏状态取自媒体元数据（PlayerManager 会根据元数据 RATING 同步），
     // 这样 App 内收藏 / 原子随身听收藏 / 切歌 三种情况都能自动一致
     val favorited = state.favorited
@@ -108,8 +146,13 @@ fun NowPlayingScreen(
 
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
-    // 加载歌词
-    LaunchedEffect(song?.id) {
+    // 加载歌词（切歌或管理员保存后 lyricReloadKey++ 会重跑）
+    LaunchedEffect(song?.id, lyricReloadKey) {
+        // 切歌 / 保存后重拉：预览态和候选列表都属于上一份歌词，全部作废
+        lyricPreview = null
+        showLyricSources = false
+        lyricCandidates = emptyList()
+        lyricCandidatesError = null
         val id = song?.id ?: run {
             lyrics = emptyList()
             return@LaunchedEffect
@@ -146,11 +189,83 @@ fun NowPlayingScreen(
         return
     }
 
-    val lineIndex = LrcParser.currentIndex(lyrics, state.positionMs)
+    /** 拉取歌词候选来源（打开面板时调用；失败可重试） */
+    fun openLyricSources() {
+        val id = song.id
+        showLyricSources = true
+        // 服务端该接口要求登录：未登录直接给提示，别白跑一次 401
+        if (user == null) {
+            lyricCandidates = emptyList()
+            lyricCandidatesError = "登录后才能切换歌词来源"
+            return
+        }
+        scope.launch {
+            lyricCandidatesLoading = true
+            lyricCandidatesError = null
+            runCatching { ApiClient.lyricCandidates(id) }
+                .onSuccess { res ->
+                    lyricCandidates = res.candidates.map { candidate ->
+                        LyricCandidateUi(
+                            candidate = candidate,
+                            label = lyricSourceLabel(candidate.source),
+                            // 行数只数一次：歌词文本可能几十 KB，别放进组合里反复算
+                            lineCount = candidate.lrc.count { it == '\n' } + 1,
+                        )
+                    }
+                    if (res.candidates.isEmpty()) lyricCandidatesError = "没有可用的歌词来源"
+                }
+                .onFailure { lyricCandidatesError = it.message }
+            lyricCandidatesLoading = false
+        }
+    }
+
+    /** 点选候选 → 进入预览（只改本地 state，不写服务器） */
+    fun previewLyric(candidate: LyricCandidate) {
+        val parsed = LrcParser.parse(candidate.lrc)
+        lyricPreview = LyricPreviewState(
+            candidateId = candidate.id,
+            sourceLabel = lyricSourceLabel(candidate.source),
+            raw = candidate.lrc,
+            timed = parsed.isNotEmpty() && LrcParser.isTimed(parsed),
+            lines = parsed.take(MAX_LYRIC_PREVIEW_LINES),
+            totalLines = parsed.size,
+        )
+        showLyricSources = false
+        scope.launch { runCatching { listState.scrollToItem(0) } }
+    }
+
+    /** 管理员：把预览的歌词原文保存到服务器 → Toast + 退出预览 + 重拉歌词 */
+    fun saveLyricPreview() {
+        val preview = lyricPreview ?: return
+        val id = song.id
+        if (savingLyric) return
+        scope.launch {
+            savingLyric = true
+            runCatching { ApiClient.adminSaveLyric(id, preview.raw) }
+                .onSuccess {
+                    Toast.makeText(context, "歌词已保存", Toast.LENGTH_SHORT).show()
+                    lyricPreview = null
+                    showLyricSources = false
+                    lyricCandidates = emptyList()
+                    // sendRaw 成功后清过 DataCache，重跑加载拿到的就是刚保存的歌词
+                    lyricReloadKey++
+                }
+                .onFailure {
+                    Toast.makeText(context, it.message ?: "保存失败", Toast.LENGTH_SHORT).show()
+                }
+            savingLyric = false
+        }
+    }
+
+    // 预览态优先显示候选歌词；否则显示服务器当前歌词
+    val displayLines = lyricPreview?.lines ?: lyrics
+    val displayTimed = lyricPreview?.timed ?: (lyrics.isNotEmpty() && LrcParser.isTimed(lyrics))
+    val lineIndex = if (displayTimed) LrcParser.currentIndex(displayLines, state.positionMs) else -1
 
     LaunchedEffect(lineIndex) {
-        if (lineIndex >= 0 && LrcParser.isTimed(lyrics)) {
-            runCatching { listState.animateScrollToItem(lineIndex) }
+        // +1：LazyColumn 第一项是顶部 40dp 占位
+        if (lineIndex >= 0 && displayTimed) {
+            runCatching { listState.animateScrollToItem(lineIndex + 1) }
         }
     }
 
@@ -271,10 +386,10 @@ fun NowPlayingScreen(
         // 歌词
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
-                lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                lyricsLoading && lyricPreview == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("歌词加载中…", color = AppMuted, style = MaterialTheme.typography.bodySmall)
                 }
-                lyrics.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                displayLines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("暂无歌词", color = AppMuted, style = MaterialTheme.typography.bodySmall)
                 }
                 else -> LazyColumn(
@@ -284,8 +399,8 @@ fun NowPlayingScreen(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     item { Spacer(Modifier.height(40.dp)) }
-                    items(lyrics.size) { i ->
-                        val line = lyrics[i]
+                    items(displayLines.size) { i ->
+                        val line = displayLines[i]
                         val active = i == lineIndex
                         Text(
                             text = line.text.ifBlank { "♪" },
@@ -298,8 +413,79 @@ fun NowPlayingScreen(
                                 .padding(vertical = 6.dp, horizontal = 8.dp),
                         )
                     }
+                    // 预览截断提示（歌词可能上千行，只渲染前 500 行）
+                    val truncated = lyricPreview?.takeIf { it.totalLines > displayLines.size }
+                    if (truncated != null) {
+                        item {
+                            Text(
+                                "……仅预览前 ${displayLines.size} 行（共 ${truncated.totalLines} 行）",
+                                color = AppMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 8.dp),
+                            )
+                        }
+                    }
                     item { Spacer(Modifier.height(40.dp)) }
                 }
+            }
+
+            // 歌词区顶部：左侧预览提示条（预览中才出现）+ 右侧「切换歌词」入口
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                val preview = lyricPreview
+                if (preview != null) {
+                    LyricPreviewBar(
+                        sourceLabel = preview.sourceLabel,
+                        timed = preview.timed,
+                        isAdmin = user?.isAdmin == 1,
+                        saving = savingLyric,
+                        truncatedNote = if (preview.totalLines > preview.lines.size) {
+                            "共 ${preview.totalLines} 行，仅预览前 ${preview.lines.size} 行"
+                        } else {
+                            null
+                        },
+                        onBackToCurrent = {
+                            lyricPreview = null
+                            showLyricSources = false
+                        },
+                        onSave = { saveLyricPreview() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                GlassIconButton(
+                    icon = Icons.Rounded.Subtitles,
+                    contentDescription = "切换歌词来源",
+                    onClick = {
+                        if (showLyricSources) showLyricSources = false else openLyricSources()
+                    },
+                    tint = if (showLyricSources || lyricPreview != null) AppPrimary else AppMuted,
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                )
+            }
+
+            // 歌词来源面板：内联覆盖在歌词上方（不用 Dialog / ModalBottomSheet）
+            // 注意：这里在 Box 里、外层又是 Column，AnimatedVisibility 的 Row/ColumnScope 重载
+            // 会和外层 ColumnScope 打架（implicit receiver 冲突），所以用普通 if 展开
+            if (showLyricSources) {
+                LyricSourcePanel(
+                    candidates = lyricCandidates,
+                    loading = lyricCandidatesLoading,
+                    error = lyricCandidatesError,
+                    previewingId = lyricPreview?.candidateId,
+                    onSelect = { previewLyric(it) },
+                    onRetry = { openLyricSources() },
+                    onClose = { showLyricSources = false },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp),
+                )
             }
         }
 

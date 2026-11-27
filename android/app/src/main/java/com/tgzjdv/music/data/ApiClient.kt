@@ -268,6 +268,13 @@ object ApiClient {
 
     suspend fun lyrics(songId: Int): String = getRaw("/songs/$songId/lyrics")
 
+    /**
+     * 歌词候选来源（内嵌 ID3/FLAC / 网易云 / 网易云·翻译 / 当前使用）。
+     * 登录用户即可调用；服务端会尽力而为，网易云不可达时只是少几条候选。
+     */
+    suspend fun lyricCandidates(songId: Int): LyricCandidatesResponse =
+        getDecoded("/songs/$songId/lyric-candidates", LyricCandidatesResponse.serializer())
+
     suspend fun genres(): GenreListResponse = getDecoded("/songs/genres", GenreListResponse.serializer())
 
     suspend fun favorites(): SongListResponse = getDecoded("/songs/favorites", SongListResponse.serializer())
@@ -380,6 +387,49 @@ object ApiClient {
         sendDecoded(
             "POST", "/admin/songs/$id/apply-online-tags", req,
             AdminApplyOnlineTagsRequest.serializer(), AdminUpdateTagsResponse.serializer()
+        )
+
+    // ---------- 管理员：保存歌词 ----------
+
+    /**
+     * 把选中的歌词文本保存为服务器歌词（服务端上传 OSS + 写 lyrics_key）。
+     * 成功后 sendRaw 会清空 DataCache，所以随后 `lyrics(id)` 拉到的必然是刚保存的新内容。
+     */
+    suspend fun adminSaveLyric(id: Int, lrc: String): AdminUpdateTagsResponse =
+        sendDecoded(
+            "POST", "/admin/songs/$id/lyric",
+            LyricSaveRequest(lrc), LyricSaveRequest.serializer(), AdminUpdateTagsResponse.serializer()
+        )
+
+    // ---------- 管理员：导入在线歌曲 ----------
+
+    /** 搜索在线音源候选（服务端代理音乐源 API，固定 20 条/页） */
+    suspend fun adminImportSearch(q: String, source: String = "netease", page: Int = 1): ImportSearchResponse {
+        val params = buildList {
+            add("q=" + urlEncode(q))
+            add("source=" + urlEncode(source))
+            add("page=$page")
+        }
+        return getDecoded("/admin/import/search?" + params.joinToString("&"), ImportSearchResponse.serializer())
+    }
+
+    /** 预览：取音源直链 + 是否已在曲库（不落库） */
+    suspend fun adminImportPreview(source: String, sourceId: Long): ImportPreviewResponse =
+        sendDecoded(
+            "POST", "/admin/import/preview",
+            ImportPreviewRequest(source, sourceId),
+            ImportPreviewRequest.serializer(), ImportPreviewResponse.serializer()
+        )
+
+    /**
+     * 保存入库：服务端要下载音频（上限 100MB）+ 封面 + 歌词再上传 OSS，可能比较慢，
+     * OkHttp 的 callTimeout 120s 是兜底；失败会返回可读中文 error（422/409 等）。
+     */
+    suspend fun adminImportSave(source: String, sourceId: Long, saveLyric: Boolean = true): ImportSaveResponse =
+        sendDecoded(
+            "POST", "/admin/import/save",
+            ImportSaveRequest(source, sourceId, saveLyric),
+            ImportSaveRequest.serializer(), ImportSaveResponse.serializer()
         )
 
     // ---------- 资源地址 ----------

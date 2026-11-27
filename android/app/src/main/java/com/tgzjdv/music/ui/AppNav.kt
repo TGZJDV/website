@@ -46,6 +46,7 @@ import com.tgzjdv.music.ui.screens.EqualizerScreen
 import com.tgzjdv.music.ui.screens.ForgotScreen
 import com.tgzjdv.music.ui.screens.GenreScreen
 import com.tgzjdv.music.ui.screens.HomeScreen
+import com.tgzjdv.music.ui.screens.ImportSongScreen
 import com.tgzjdv.music.ui.screens.LoginScreen
 import com.tgzjdv.music.ui.screens.MeScreen
 import com.tgzjdv.music.ui.screens.NowPlayingScreen
@@ -92,6 +93,8 @@ object Routes {
     const val SONG_DETAIL = "song/{id}"
     const val EQUALIZER = "equalizer"
     const val SETTINGS = "settings"
+    /** 管理员：导入在线歌曲 */
+    const val IMPORT_SONG = "import_song"
 
     const val GENRES_WITH_ARG = "genres?genre={genre}"
 
@@ -224,6 +227,7 @@ fun AppRoot() {
                         onLogin = { nav.navigate(Routes.LOGIN) },
                         onUpload = { nav.navigate(Routes.UPLOAD) },
                         onAdmin = { nav.navigate(Routes.ADMIN) },
+                        onImportSong = { nav.navigate(Routes.IMPORT_SONG) },
                         onSongDetail = { nav.navigate(Routes.song(it)) },
                         onOpenPlaylist = { nav.navigate(Routes.playlist(it)) },
                         onEqualizer = { nav.navigate(Routes.EQUALIZER) },
@@ -232,6 +236,9 @@ fun AppRoot() {
                 }
                 composable(Routes.EQUALIZER) {
                     EqualizerScreen(onBack = { nav.popBackStack() })
+                }
+                composable(Routes.IMPORT_SONG) {
+                    ImportSongScreen(onBack = { nav.popBackStack() })
                 }
                 composable(Routes.SETTINGS) {
                     SettingsScreen(onBack = { nav.popBackStack() })

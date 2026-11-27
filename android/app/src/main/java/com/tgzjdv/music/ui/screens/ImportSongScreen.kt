@@ -1,0 +1,710 @@
+package com.tgzjdv.music.ui.screens
+
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.tgzjdv.music.data.ApiClient
+import com.tgzjdv.music.data.ImportCandidate
+import com.tgzjdv.music.data.ImportPreviewResponse
+import com.tgzjdv.music.ui.components.EmptyState
+import com.tgzjdv.music.ui.components.ErrorState
+import com.tgzjdv.music.ui.components.GlassIconButton
+import com.tgzjdv.music.ui.components.LoadingBox
+import com.tgzjdv.music.ui.components.glassPanel
+import com.tgzjdv.music.ui.theme.AppMuted
+import com.tgzjdv.music.ui.theme.AppPrimary
+import com.tgzjdv.music.ui.theme.AppSurface3
+import com.tgzjdv.music.ui.theme.AppText
+import com.tgzjdv.music.ui.theme.LocalBottomBarInset
+import com.tgzjdv.music.util.formatDurationMs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** 试听用的独立播放器持有者：不参与 Compose 状态，避免每次 state 变化都触发重组 */
+private class PreviewAudioHolder {
+    var player: MediaPlayer? = null
+    var limitJob: Job? = null
+}
+
+/** 试听最多播多久（秒） */
+private const val PREVIEW_SECONDS = 30
+
+/**
+ * 管理员「导入在线歌曲」页：搜索网易云 → 预览（音源状态/是否已有）→ 试听 → 保存入库。
+ *
+ * 试听用**独立的 MediaPlayer**，不碰 PlayerManager —— 避免打断用户正在播放的歌。
+ * 离开页面、切换候选项、关闭预览时都会 release，防止后台漏音。
+ */
+@Composable
+fun ImportSongScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val audio = remember { PreviewAudioHolder() }
+
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var searched by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var candidates by remember { mutableStateOf<List<ImportCandidate>>(emptyList()) }
+
+    var selectedId by remember { mutableStateOf<Long?>(null) }
+    var previewLoading by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<ImportPreviewResponse?>(null) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var importedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    var previewPlaying by remember { mutableStateOf(false) }
+    var previewPreparing by remember { mutableStateOf(false) }
+
+    /** 释放试听播放器（幂等） */
+    fun releasePreviewAudio() {
+        audio.limitJob?.cancel()
+        audio.limitJob = null
+        val player = audio.player ?: return
+        audio.player = null
+        previewPreparing = false
+        previewPlaying = false
+        runCatching { player.stop() }
+        runCatching { player.reset() }
+        runCatching { player.release() }
+    }
+
+    /** 停止试听但保留播放器（可再次播放） */
+    fun stopPreviewAudio() {
+        audio.limitJob?.cancel()
+        audio.limitJob = null
+        val player = audio.player ?: return
+        runCatching { if (player.isPlaying) player.pause() }
+        previewPlaying = false
+    }
+
+    /** 开始试听：直接吃音源直链；失败给 Toast（直链有时效/防盗链，不是所有歌都能播） */
+    fun startPreviewAudio(url: String) {
+        releasePreviewAudio()
+        try {
+            val player = MediaPlayer()
+            audio.player = player
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build(),
+            )
+            player.setDataSource(url)
+            player.setOnPreparedListener { mp ->
+                previewPreparing = false
+                runCatching { mp.start() }
+                previewPlaying = true
+                // 只试听 30 秒：到点自动暂停，想继续听再点一次
+                audio.limitJob = scope.launch {
+                    delay(PREVIEW_SECONDS * 1000L)
+                    val current = audio.player ?: return@launch
+                    runCatching { if (current.isPlaying) current.pause() }
+                    previewPlaying = false
+                }
+            }
+            player.setOnCompletionListener {
+                previewPlaying = false
+                audio.limitJob?.cancel()
+                audio.limitJob = null
+            }
+            player.setOnErrorListener { _, _, _ ->
+                previewPreparing = false
+                previewPlaying = false
+                audio.limitJob?.cancel()
+                audio.limitJob = null
+                Toast.makeText(context, "试听失败：音源可能已失效", Toast.LENGTH_SHORT).show()
+                true
+            }
+            previewPreparing = true
+            previewPlaying = false
+            player.prepareAsync()
+        } catch (e: Exception) {
+            previewPreparing = false
+            previewPlaying = false
+            Toast.makeText(context, "试听失败：${e.message ?: "无法播放"}", Toast.LENGTH_SHORT).show()
+            runCatching { audio.player?.release() }
+            audio.player = null
+        }
+    }
+
+    fun search() {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return
+        scope.launch {
+            searching = true
+            searchError = null
+            runCatching { ApiClient.adminImportSearch(q = keyword) }
+                .onSuccess { res ->
+                    candidates = res.candidates
+                    searched = true
+                }
+                .onFailure {
+                    searchError = it.message
+                    candidates = emptyList()
+                    searched = true
+                }
+            searching = false
+        }
+    }
+
+    /** 点结果 → 拉 preview（音源直链/是否已有）；换项先释放上一首试听 */
+    fun openPreview(candidate: ImportCandidate) {
+        releasePreviewAudio()
+        selectedId = candidate.sourceId
+        preview = null
+        previewError = null
+        saveError = null
+        scope.launch {
+            previewLoading = true
+            runCatching { ApiClient.adminImportPreview(source = "netease", sourceId = candidate.sourceId) }
+                .onSuccess { preview = it }
+                .onFailure { previewError = it.message }
+            previewLoading = false
+            runCatching { listState.animateScrollToItem(0) }
+        }
+    }
+
+    fun save() {
+        val current = preview ?: return
+        if (saving || current.audioUrl == null || current.existingSongId != null) return
+        scope.launch {
+            saving = true
+            saveError = null
+            runCatching { ApiClient.adminImportSave(source = "netease", sourceId = current.sourceId, saveLyric = true) }
+                .onSuccess { res ->
+                    Toast.makeText(
+                        context,
+                        "已导入：${res.song.title.ifBlank { current.title }}",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    importedIds = importedIds + current.sourceId
+                    releasePreviewAudio()
+                    preview = null
+                    selectedId = null
+                }
+                .onFailure { saveError = it.message }
+            saving = false
+        }
+    }
+
+    // 离开页面必须释放试听播放器，否则会一直在后台出声
+    DisposableEffect(Unit) {
+        onDispose { releasePreviewAudio() }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // 顶栏
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlassIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "返回",
+                onClick = onBack,
+                tint = AppMuted,
+            )
+            Spacer(Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("导入在线歌曲", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "管理员 · 从网易云搜索并保存到曲库",
+                    color = AppMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+
+        // 搜索行
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜歌名 / 歌手", color = AppMuted) },
+                singleLine = true,
+                shape = RoundedCornerShape(50),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { search() }),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = { search() },
+                enabled = query.isNotBlank() && !searching,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = AppPrimary),
+            ) { Text(if (searching) "搜索中…" else "搜索") }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 6.dp,
+                bottom = 24.dp + LocalBottomBarInset.current,
+            ),
+        ) {
+            // 内联预览面板（不是 Dialog）：点结果后展开在列表顶部
+            when {
+                previewLoading -> item(key = "preview-loading") {
+                    PreviewLoadingCard()
+                }
+
+                previewError != null -> item(key = "preview-error") {
+                    PreviewErrorCard(
+                        message = previewError!!,
+                        onRetry = {
+                            candidates.firstOrNull { it.sourceId == selectedId }?.let { openPreview(it) }
+                        },
+                        onDismiss = {
+                            previewError = null
+                            selectedId = null
+                        },
+                    )
+                }
+
+                preview != null -> item(key = "preview-panel") {
+                    ImportPreviewPanel(
+                        preview = preview!!,
+                        playing = previewPlaying,
+                        preparing = previewPreparing,
+                        saving = saving,
+                        saveError = saveError,
+                        onTogglePlay = {
+                            val url = preview?.audioUrl
+                            if (url == null) return@ImportPreviewPanel
+                            if (previewPlaying) stopPreviewAudio() else startPreviewAudio(url)
+                        },
+                        onSave = { save() },
+                        onDismiss = {
+                            releasePreviewAudio()
+                            preview = null
+                            selectedId = null
+                            saveError = null
+                        },
+                    )
+                }
+            }
+
+            // 结果区
+            when {
+                searching -> item(key = "searching") { LoadingBox() }
+
+                searchError != null -> item(key = "search-error") {
+                    ErrorState(searchError!!, onRetry = { search() })
+                }
+
+                searched && candidates.isEmpty() -> item(key = "empty") {
+                    EmptyState("没有搜到结果，换个关键词试试")
+                }
+
+                !searched -> item(key = "hint") {
+                    Text(
+                        "输入关键词搜索网易云曲库",
+                        color = AppMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                    )
+                }
+
+                else -> items(candidates, key = { it.sourceId }) { candidate ->
+                    ImportCandidateRow(
+                        candidate = candidate,
+                        selected = candidate.sourceId == selectedId,
+                        imported = candidate.sourceId in importedIds,
+                        onClick = { openPreview(candidate) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 预览加载中：一张轻量卡片，说明正在取音源 */
+@Composable
+private fun PreviewLoadingCard() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(18.dp))
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(18.dp),
+            color = AppPrimary,
+            strokeWidth = 2.dp,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "正在获取音源信息…（VIP/无版权会稍慢）",
+            color = AppMuted,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun PreviewErrorCard(
+    message: String,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(18.dp))
+            .padding(16.dp),
+    ) {
+        Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = AppSurface3),
+            ) { Text("关闭", color = AppMuted) }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = onRetry,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = AppPrimary),
+            ) { Text("重试") }
+        }
+    }
+}
+
+/**
+ * 内联预览面板：大封面 + 元数据 + 音源状态 + 试听 + 保存。
+ *
+ * 保存按钮在「无音源」或「曲库已有」时禁用（任务硬要求）。
+ */
+@Composable
+private fun ImportPreviewPanel(
+    preview: ImportPreviewResponse,
+    playing: Boolean,
+    preparing: Boolean,
+    saving: Boolean,
+    saveError: String?,
+    onTogglePlay: () -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val hasAudio = preview.audioUrl != null
+    val alreadyExists = preview.existingSongId != null
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            .glassPanel(RoundedCornerShape(18.dp))
+            .padding(14.dp),
+    ) {
+        Row {
+            Box(
+                modifier = Modifier
+                    .size(120.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppSurface3),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (preview.coverUrl != null) {
+                    AsyncImage(
+                        model = preview.coverUrl,
+                        contentDescription = "封面",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text("♪", color = AppMuted, style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(
+                        text = preview.title.ifBlank { "（未知歌名）" },
+                        color = AppText,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss, enabled = !saving) {
+                        Icon(Icons.Rounded.Close, contentDescription = "关闭预览", tint = AppMuted)
+                    }
+                }
+                Text(
+                    text = preview.artist.ifBlank { "未知歌手" },
+                    color = AppMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = preview.album ?: "未知专辑",
+                    color = AppMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "时长 ${durationText(preview.durationMs)}",
+                    color = AppMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 音源状态
+        Text(
+            text = if (hasAudio) {
+                "✅ 有可用音源（${preview.br ?: 320}k，约 ${sizeText(preview.sizeBytes)}）"
+            } else {
+                "⚠️ 无可用音源（VIP/版权限制）"
+            },
+            color = if (hasAudio) AppPrimary else MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (alreadyExists) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "📚 曲库已有：id ${preview.existingSongId}，无需重复导入",
+                color = AppPrimary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        saveError?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (hasAudio) {
+                if (preparing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = AppPrimary,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("准备中…", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                } else {
+                    Button(
+                        onClick = onTogglePlay,
+                        enabled = !saving,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AppPrimary.copy(alpha = 0.18f),
+                            contentColor = AppPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (playing) "暂停试听" else "试听 ${PREVIEW_SECONDS} 秒",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = onSave,
+                enabled = hasAudio && !alreadyExists && !saving,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AppPrimary,
+                    disabledContainerColor = AppPrimary.copy(alpha = 0.35f),
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                if (saving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = when {
+                        saving -> "下载中…"
+                        alreadyExists -> "曲库已有"
+                        !hasAudio -> "无可用音源"
+                        else -> "保存到服务器"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+/** 搜索结果行：封面 + 歌名/歌手/专辑 + 时长；保存过的标「已入库」 */
+@Composable
+private fun ImportCandidateRow(
+    candidate: ImportCandidate,
+    selected: Boolean,
+    imported: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) AppPrimary.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(AppSurface3),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (candidate.coverUrl != null) {
+                AsyncImage(
+                    model = candidate.coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text("♪", color = AppMuted, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = candidate.title.ifBlank { "（未知歌名）" },
+                    color = if (selected) AppPrimary else AppText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (imported) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "已入库",
+                        color = AppPrimary,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(AppPrimary.copy(alpha = 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Text(
+                text = candidate.artist.ifBlank { "未知歌手" },
+                color = AppMuted,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = candidate.album ?: "未知专辑",
+                color = AppMuted,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = durationText(candidate.durationMs),
+            color = AppMuted,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+/** 毫秒时长 → mm:ss（null / 0 显示 —） */
+private fun durationText(durationMs: Long?): String =
+    durationMs?.takeIf { it > 0 }?.let { formatDurationMs(it) } ?: "—"
+
+/** 字节数 → 约 X MB */
+private fun sizeText(bytes: Long?): String {
+    if (bytes == null || bytes <= 0L) return "未知大小"
+    val mb = bytes / 1048576.0
+    return if (mb >= 0.1) String.format(java.util.Locale.US, "%.1f MB", mb) else "<0.1 MB"
+}
