@@ -43,8 +43,8 @@ android {
         versionName = "1.1.1"
 
         // 后端 API 地址（可通过 buildConfig 覆盖）
-        buildConfigField("String", "API_BASE", "\"https://api.famousmusic.asia/api\"")
-        buildConfigField("String", "WEB_BASE", "\"https://music.famousmusic.asia\"")
+        buildConfigField("String", "API_BASE", "\"https://api.tgzjdv.cn/api\"")
+        buildConfigField("String", "WEB_BASE", "\"https://music.tgzjdv.cn\"")
         // UAPI 密钥默认值（空 = 由应用内设置提供）。绝不硬编码真实密钥。
         buildConfigField("String", "UAPI_KEY", "\"$uapiKey\"")
 

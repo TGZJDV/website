@@ -1,6 +1,6 @@
 # TGZJDV's Music Android 客户端
 
-基于 [famousmusic.asia](https://music.famousmusic.asia) 的音乐网站做的原生 Android 客户端。
+基于 [tgzjdv.cn](https://music.tgzjdv.cn) 的音乐网站做的原生 Android 客户端。
 Kotlin + Jetpack Compose + Media3 (ExoPlayer)，直接调用网站同一套 REST API。
 
 ## 发布新版本（Release）
@@ -64,7 +64,7 @@ Copy-Item app\build\outputs\apk\release\app-release.apk `
 - OkHttp + kotlinx.serialization（REST 客户端，自动注入 JWT）
 - Coil（封面/头像加载）
 - Navigation Compose
-- 后端 API：`https://api.famousmusic.asia/api`（在 `app/build.gradle.kts` 的 `buildConfigField` 中配置）
+- 后端 API：`https://api.tgzjdv.cn/api`（在 `app/build.gradle.kts` 的 `buildConfigField` 中配置）
 
 ## 构建
 

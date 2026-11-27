@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 // ============================================================
-// 与后端 API 对应的数据模型（api.famousmusic.asia）
+// 与后端 API 对应的数据模型（api.tgzjdv.cn）
 // ============================================================
 
 @Serializable

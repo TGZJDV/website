@@ -29,7 +29,7 @@ data class AvatarPresignResponse(
 
 /**
  * 后端 API 客户端：统一注入 JWT、解析 JSON、抛出可读错误。
- * 对应 api.famousmusic.asia（与网站前端同一套接口）。
+ * 对应 api.tgzjdv.cn（与网站前端同一套接口）。
  */
 object ApiClient {
     val BASE: String = BuildConfig.API_BASE

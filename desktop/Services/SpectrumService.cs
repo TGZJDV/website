@@ -36,7 +36,7 @@ public sealed class SpectrumFrame
 /// ## 关键实测结论（2026-10，本机 Win11 + 参考 MusicPlayer.cs 的原始写法对照）
 ///
 /// 参考实现用 <c>CreateFileInputNodeAsync(本地文件)</c>，但我们的音频是
-/// <c>https://api.famousmusic.asia/api/songs/{id}/stream</c> 的 **HTTP 流**，
+/// <c>https://api.tgzjdv.cn/api/songs/{id}/stream</c> 的 **HTTP 流**，
 /// 而 `CreateFileInputNodeAsync` 只接受 <c>StorageFile</c>（本地文件）。
 ///
 /// 实测两条路都通了，选择**不下载临时文件**的方案：

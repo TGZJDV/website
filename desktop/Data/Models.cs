@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace FamousMusic.Desktop.Data;
 
 // ============================================================
-// 与后端 API（api.famousmusic.asia）一一对应的数据模型。
+// 与后端 API（api.tgzjdv.cn）一一对应的数据模型。
 // 字段名严格照抄 Android 端 Models.kt，不做猜测。
 // ============================================================
 

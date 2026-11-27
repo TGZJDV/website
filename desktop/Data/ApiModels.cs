@@ -4,7 +4,7 @@ namespace FamousMusic.Desktop.Data;
 
 // ============================================================
 // 补充的请求 / 响应 DTO。
-// 字段名严格照抄 Android 端 Models.kt（后端 api.famousmusic.asia 的 JSON 是
+// 字段名严格照抄 Android 端 Models.kt（后端 api.tgzjdv.cn 的 JSON 是
 // 混合命名：数据库列用 snake_case，presign/complete 用 camelCase）。
 // 单独放一个文件，避免和既有 Models.cs 互相干扰。
 // ============================================================

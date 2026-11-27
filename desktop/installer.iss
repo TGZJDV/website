@@ -23,7 +23,7 @@
 #define MyAppShortName "FamousMusic"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "TGZJDV"
-#define MyAppURL "https://famousmusic.asia"
+#define MyAppURL "https://music.tgzjdv.cn"
 #define MyAppExeName "FamousMusic.exe"
 
 ; 程序集名是 FamousMusic（见 csproj 的 <AssemblyName>），不是项目名 FamousMusic.Desktop。

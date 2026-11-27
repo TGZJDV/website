@@ -19,7 +19,7 @@ public sealed class ApiException : Exception
 /// </summary>
 public sealed class ApiClient
 {
-    public const string Base = "https://api.famousmusic.asia/api";
+    public const string Base = "https://api.tgzjdv.cn/api";
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {

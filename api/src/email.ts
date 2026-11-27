@@ -44,7 +44,7 @@ export async function sendVerificationEmail(
 function describeResendError(status: number, detail: string): string {
   const lower = detail.toLowerCase();
   if (lower.includes('testing emails') || lower.includes('own email address')) {
-    return '邮件服务未配置完成：当前发件人是 Resend 测试地址，只能发往注册 Resend 的邮箱。请在 Resend 验证域名后，把 EMAIL_FROM 改成本域名地址（如 TGZJDV\'s Music <noreply@famousmusic.asia>）。';
+    return '邮件服务未配置完成：当前发件人是 Resend 测试地址，只能发往注册 Resend 的邮箱。请在 Resend 验证域名后，把 EMAIL_FROM 改成本域名地址（如 TGZJDV\'s Music <noreply@tgzjdv.cn>）。';
   }
   if (status === 401) return '邮件服务鉴权失败：RESEND_API_KEY 无效，请重新设置。';
   if (status === 403) return '邮件服务拒绝发送：域名未验证或权限不足。';

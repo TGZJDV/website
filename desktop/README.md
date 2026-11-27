@@ -1,6 +1,6 @@
 # TGZJDV's Music · Windows 桌面客户端
 
-WinUI 3（Windows App SDK 1.6）+ .NET 8 写的 Windows 桌面音乐客户端，对接线上后端 `https://api.famousmusic.asia/api`。
+WinUI 3（Windows App SDK 1.6）+ .NET 8 写的 Windows 桌面音乐客户端，对接线上后端 `https://api.tgzjdv.cn/api`。
 界面中文、深色主题，配色抄 Android 版 `ui/theme/Theme.kt`（AppPrimary `#0EA5E9` / AppSurface `#121212` / AppSurface2 `#1E1E1E` / AppSurface3 `#2A2A2A` / AppText `#F5F5F5` / AppMuted `#A0A0A0`）。
 
 ---
