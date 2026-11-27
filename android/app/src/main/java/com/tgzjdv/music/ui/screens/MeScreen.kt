@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
@@ -56,7 +57,9 @@ import com.tgzjdv.music.data.Playlist
 import com.tgzjdv.music.data.Song
 import com.tgzjdv.music.playback.PlayerManager
 import com.tgzjdv.music.session.AppSession
+import com.tgzjdv.music.ui.components.ConfirmDialog
 import com.tgzjdv.music.ui.components.EmptyState
+import com.tgzjdv.music.ui.components.GlassIconButton
 import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.SongRow
 import com.tgzjdv.music.ui.components.TitleBadge
@@ -92,6 +95,9 @@ fun MeScreen(
     var loading by remember { mutableStateOf(true) }
     var tab by remember { mutableStateOf(0) } // 0=上传 1=收藏
     var message by remember { mutableStateOf<String?>(null) }
+    // 删除歌曲/退出登录都需要二次确认（不可恢复 / 会清会话）
+    var pendingDelete by remember { mutableStateOf<Song?>(null) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val playerState by PlayerManager.state.collectAsState()
@@ -155,6 +161,30 @@ fun MeScreen(
     }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp + LocalBottomBarInset.current)) {
+        // 顶部标题行：标题 + 退出登录（原在页面底部，上移到这里并加确认）
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "我的",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = AppText,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassIconButton(
+                    icon = Icons.AutoMirrored.Rounded.Logout,
+                    contentDescription = "退出登录",
+                    onClick = { showLogoutConfirm = true },
+                    tint = AppMuted,
+                )
+            }
+        }
+
         // 用户信息
         item {
             Row(
@@ -344,13 +374,7 @@ fun MeScreen(
                         onPlay = { PlayerManager.playSong(song, uploaded) },
                         onMore = { onSongDetail(song.id) },
                         trailing = {
-                            IconButton(onClick = {
-                                scope.launch {
-                                    runCatching { ApiClient.deleteSong(song.id) }
-                                        .onSuccess { uploaded = uploaded.filterNot { it.id == song.id }; message = "已删除" }
-                                        .onFailure { message = it.message }
-                                }
-                            }) {
+                            IconButton(onClick = { pendingDelete = song }) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = AppMuted)
                             }
                         },
@@ -388,18 +412,43 @@ fun MeScreen(
                 }
             }
         }
+    }
 
-        item {
-            TextButton(
-                onClick = {
-                    AppSession.logout()
-                    message = "已退出登录"
-                },
-                modifier = Modifier.padding(start = 8.dp),
-            ) {
-                Text("退出登录", color = AppMuted)
-            }
-        }
+    // 删除歌曲二次确认（列表点击删除图标时先弹这里）
+    pendingDelete?.let { target ->
+        ConfirmDialog(
+            title = "删除歌曲",
+            message = "《${target.title}》将被永久删除（音频、封面、歌词一并移除），且无法恢复。",
+            confirmText = "删除",
+            onConfirm = {
+                pendingDelete = null
+                scope.launch {
+                    runCatching { ApiClient.deleteSong(target.id) }
+                        .onSuccess {
+                            uploaded = uploaded.filterNot { it.id == target.id }
+                            message = "已删除"
+                        }
+                        .onFailure { message = it.message }
+                }
+            },
+            onDismiss = { pendingDelete = null },
+        )
+    }
+
+    // 退出登录二次确认（顶部图标触发）
+    if (showLogoutConfirm) {
+        ConfirmDialog(
+            title = "退出登录？",
+            message = "退出后需要重新登录才能上传、收藏和同步歌单。",
+            confirmText = "退出登录",
+            destructive = false,
+            onConfirm = {
+                showLogoutConfirm = false
+                AppSession.logout()
+                message = "已退出登录"
+            },
+            onDismiss = { showLogoutConfirm = false },
+        )
     }
 }
 

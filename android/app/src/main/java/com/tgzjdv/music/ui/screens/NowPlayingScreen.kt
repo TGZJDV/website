@@ -1,5 +1,10 @@
 package com.tgzjdv.music.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -60,8 +66,10 @@ import com.tgzjdv.music.data.ApiClient
 import com.tgzjdv.music.playback.LrcLine
 import com.tgzjdv.music.playback.LrcParser
 import com.tgzjdv.music.playback.PlayerManager
+import com.tgzjdv.music.playback.SleepTimerStore
 import com.tgzjdv.music.session.AppSession
 import com.tgzjdv.music.ui.components.GlassIconButton
+import com.tgzjdv.music.ui.components.SleepTimerPanel
 import com.tgzjdv.music.ui.components.SongCover
 import com.tgzjdv.music.ui.components.glassCircle
 import com.tgzjdv.music.ui.components.glassPanel
@@ -86,6 +94,10 @@ fun NowPlayingScreen(
     val state by PlayerManager.state.collectAsState()
     val song = state.song
     val user by AppSession.user.collectAsState()
+    // 睡眠定时器状态（到点暂停 / 播完本曲停止），挂在 PlayerManager 之外的独立 Store 上
+    val sleepTimer by SleepTimerStore.state.collectAsState()
+    // 面板内联在播放页里展开/收起；不用 ModalBottomSheet（跨 window 采样玻璃会画错/崩）
+    var showSleepPanel by remember { mutableStateOf(false) }
 
     var lyrics by remember { mutableStateOf<List<LrcLine>>(emptyList()) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -196,10 +208,45 @@ fun NowPlayingScreen(
             Text("正在播放", color = AppMuted, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.weight(1f))
             Text(song.genre, color = AppMuted, style = MaterialTheme.typography.bodySmall)
+            // 睡眠定时器入口（月亮图标）：点开/收起下方的分段滑块面板；定时生效时高亮
+            IconButton(onClick = { showSleepPanel = !showSleepPanel }) {
+                Icon(
+                    Icons.Rounded.Bedtime,
+                    contentDescription = "睡眠定时器",
+                    tint = if (sleepTimer.active || showSleepPanel) AppPrimary else AppMuted,
+                )
+            }
             // 音效 / 均衡器入口
             IconButton(onClick = onEqualizer) {
                 Icon(Icons.Rounded.GraphicEq, contentDescription = "均衡器与音效", tint = AppMuted)
             }
+        }
+
+        // 睡眠定时器倒计时标签：放顶栏下面单独一行，别去挤顶栏宽度；点一下直接取消
+        sleepTimer.label?.let { label ->
+            Text(
+                text = "⏳ $label · 取消",
+                color = AppPrimary,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .padding(start = 4.dp, bottom = 4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(AppSurface3)
+                    .clickable { SleepTimerStore.cancel() }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+
+        // 睡眠定时器面板：内联展开（不是弹窗），收起时用动画滑出
+        AnimatedVisibility(
+            visible = showSleepPanel,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            SleepTimerPanel(
+                onClose = { showSleepPanel = false },
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+            )
         }
 
         // 封面 + 信息
@@ -355,3 +402,4 @@ fun NowPlayingScreen(
         }
     }
 }
+

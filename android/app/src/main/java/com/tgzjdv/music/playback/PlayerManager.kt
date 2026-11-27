@@ -125,6 +125,15 @@ object PlayerManager {
         /** 循环/随机变化时，把新的 LOOP_MODE 写回曲目元数据（供原子随身听回读） */
         override fun onRepeatModeChanged(repeatMode: Int) = refreshVivoLoopMode()
 
+        /** 睡眠定时器「播完当前曲目停止」：转场事件由 MediaController 转发过来，判定逻辑在 SleepTimerStore */
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) =
+            SleepTimerStore.onTrackTransitioned(reason)
+
+        /** 队列播到末尾时没有曲目转场事件，用播放状态兜底复位睡眠定时器状态 */
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) SleepTimerStore.onPlaybackEnded()
+        }
+
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = refreshVivoLoopMode()
     }
 
@@ -196,6 +205,12 @@ object PlayerManager {
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
             c.play()
         }
+        syncState()
+    }
+
+    /** 暂停播放（睡眠定时器到点用）。只 pause，不清队列 —— 用户点一下播放就能接着放 */
+    fun pause() {
+        controller?.pause()
         syncState()
     }
 

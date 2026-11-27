@@ -156,6 +156,130 @@ data class AdminUpdateUserRequest(
     val banned: Int? = null,
 )
 
+// ---------- 管理员：服务端标签工具 ----------
+// 接口契约见 api/src/routes/admin.ts：
+//   GET   /admin/songs?page=&limit=&q=
+//   POST  /admin/songs/{id}/fetch-tags
+//   PATCH /admin/songs/{id}/tags
+// 所有字段都给默认值：后端只是「多返回/少返回」时不该让整个反序列化失败。
+
+@Serializable
+data class AdminSongItem(
+    val id: Int = 0,
+    val title: String = "",
+    val artist: String = "",
+    val genre: String = "",
+    @SerialName("cover_key") val coverKey: String? = null,
+    @SerialName("audio_key") val audioKey: String? = null,
+    val duration: Int = 0,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("uploader_name") val uploaderName: String? = null,
+)
+
+@Serializable
+data class AdminSongListResponse(
+    val success: Boolean = true,
+    val total: Int = 0,
+    val songs: List<AdminSongItem> = emptyList(),
+)
+
+/** fetch-tags 返回的「服务端当前值」 */
+@Serializable
+data class AdminTagCurrent(
+    val title: String = "",
+    val artist: String = "",
+    val genre: String = "",
+    @SerialName("cover_key") val coverKey: String? = null,
+)
+
+/** fetch-tags 返回的「从音频文件解析出的值」；未解析到的字段整个 key 不出现，故全部可空 */
+@Serializable
+data class AdminTagParsed(
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val genre: String? = null,
+    val year: String? = null,
+    val track: String? = null,
+    val coverMime: String? = null,
+    val coverKey: String? = null,
+    /** 服务端现签的封面 GET URL（1 小时有效），仅用于应用前的预览；PATCH 只发 coverKey */
+    val coverUrl: String? = null,
+)
+
+@Serializable
+data class AdminFetchTagsResponse(
+    val success: Boolean = true,
+    val current: AdminTagCurrent = AdminTagCurrent(),
+    val parsed: AdminTagParsed = AdminTagParsed(),
+)
+
+/**
+ * PATCH /admin/songs/{id}/tags 请求体。
+ * AppJson 里 explicitNulls=false：为 null 的字段不会被编码，正好对应「只更新出现的字段」。
+ */
+@Serializable
+data class AdminUpdateTagsRequest(
+    val title: String? = null,
+    val artist: String? = null,
+    val genre: String? = null,
+    @SerialName("coverKey") val coverKey: String? = null,
+)
+
+@Serializable
+data class AdminUpdateTagsResponse(
+    val success: Boolean = true,
+    /** 更新后的整行（字段集合与列表项一致，用宽容模型接） */
+    val song: AdminSongItem = AdminSongItem(),
+)
+
+// ---------- 管理员：联网（网易云）标签 ----------
+// POST /admin/songs/{id}/fetch-online-tags  body {source, keyword}
+// POST /admin/songs/{id}/apply-online-tags  body {source, sourceId, apply:{title,artist,cover}}
+// 外层 source/query/candidates 与候选内 sourceId/title/artist/album/durationMs/coverUrl 均为驼峰。
+
+@Serializable
+data class AdminFetchOnlineTagsRequest(
+    @SerialName("source") val source: String = "netease",
+    /** 空 = 让服务端用「标题 + 歌手」拼关键词；传了就按传入的搜 */
+    val keyword: String? = null,
+)
+
+/** 网易云搜索候选：封面/时长等可能取不到，全部可空 */
+@Serializable
+data class AdminOnlineCandidate(
+    val sourceId: Long = 0L,
+    val title: String = "",
+    val artist: String = "",
+    val album: String? = null,
+    val durationMs: Long? = null,
+    val coverUrl: String? = null,
+)
+
+@Serializable
+data class AdminOnlineTagsResponse(
+    val success: Boolean = true,
+    val source: String = "netease",
+    /** 服务端实际使用的关键词（keyword 缺省时是自动拼的，回显给用户看） */
+    val query: String = "",
+    val candidates: List<AdminOnlineCandidate> = emptyList(),
+)
+
+/** apply 里三个勾选项：显式发 true/false，后端按字段出现与否决定是否更新 */
+@Serializable
+data class AdminOnlineApplyFlags(
+    val title: Boolean? = null,
+    val artist: Boolean? = null,
+    val cover: Boolean? = null,
+)
+
+@Serializable
+data class AdminApplyOnlineTagsRequest(
+    @SerialName("source") val source: String = "netease",
+    val sourceId: Long = 0L,
+    val apply: AdminOnlineApplyFlags = AdminOnlineApplyFlags(),
+)
+
 // ---------- 请求体 ----------
 
 @Serializable

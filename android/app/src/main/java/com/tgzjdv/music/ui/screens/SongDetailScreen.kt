@@ -50,6 +50,8 @@ import com.tgzjdv.music.data.Playlist
 import com.tgzjdv.music.data.Song
 import com.tgzjdv.music.playback.PlayerManager
 import com.tgzjdv.music.session.AppSession
+import com.tgzjdv.music.ui.components.AdminTagToolCard
+import com.tgzjdv.music.ui.components.ConfirmDialog
 import com.tgzjdv.music.ui.components.ErrorState
 import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.SongCover
@@ -82,6 +84,8 @@ fun SongDetailScreen(
     var playlists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
     var message by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
+    // 删除是不可恢复操作：点击删除图标只弹确认框，确认后才真正调接口
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val user by AppSession.user.collectAsState()
     val playerState by PlayerManager.state.collectAsState()
@@ -196,13 +200,7 @@ fun SongDetailScreen(
                         Icon(Icons.Rounded.QueueMusic, contentDescription = "加入歌单", tint = AppMuted)
                     }
                     if (user != null && user?.id == s.uploaderId) {
-                        IconButton(onClick = {
-                            scope.launch {
-                                runCatching { ApiClient.deleteSong(songId) }
-                                    .onSuccess { onBack() }
-                                    .onFailure { message = it.message }
-                            }
-                        }) {
+                        IconButton(onClick = { showDeleteConfirm = true }) {
                             Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = AppMuted)
                         }
                     }
@@ -211,6 +209,19 @@ fun SongDetailScreen(
                 message?.let {
                     Spacer(Modifier.height(8.dp))
                     Text(it, color = AppPrimary, style = MaterialTheme.typography.bodySmall)
+                }
+
+                // 管理员专用：服务端标签工具（真的鉴权在服务端，这里只决定入口是否可见）
+                if (user?.isAdmin == 1) {
+                    Spacer(Modifier.height(16.dp))
+                    AdminTagToolCard(
+                        songId = songId,
+                        currentSong = s,
+                        onSongUpdated = { updated ->
+                            song = updated
+                            message = "标签已更新"
+                        },
+                    )
                 }
 
                 // 评论
@@ -338,6 +349,24 @@ fun SongDetailScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showPlaylistPicker = false }) { Text("关闭") } },
+        )
+    }
+
+    // 删除歌曲二次确认（不可恢复操作：音频/封面/歌词会一并清掉）
+    if (showDeleteConfirm) {
+        ConfirmDialog(
+            title = "删除歌曲",
+            message = "《${song?.title.orEmpty()}》将被永久删除（音频、封面、歌词一并移除），且无法恢复。",
+            confirmText = "删除",
+            onConfirm = {
+                showDeleteConfirm = false
+                scope.launch {
+                    runCatching { ApiClient.deleteSong(songId) }
+                        .onSuccess { onBack() }
+                        .onFailure { message = it.message }
+                }
+            },
+            onDismiss = { showDeleteConfirm = false },
         )
     }
 }

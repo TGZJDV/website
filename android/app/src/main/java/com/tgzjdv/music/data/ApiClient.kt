@@ -336,14 +336,68 @@ object ApiClient {
     suspend fun adminDeleteUser(id: Int): OkResponse =
         decodeOnly("DELETE", "/admin/users/$id", OkResponse.serializer())
 
+    // ---------- 管理员：服务端标签 ----------
+
+    /** 管理员歌曲列表（标签工具/管理面板备用；主流程只需要单曲的 fetch-tags） */
+    suspend fun adminSongs(page: Int = 1, limit: Int = 20, q: String? = null): AdminSongListResponse {
+        val params = buildList {
+            add("page=$page")
+            add("limit=$limit")
+            if (!q.isNullOrBlank()) add("q=" + urlEncode(q))
+        }
+        return getDecoded("/admin/songs?" + params.joinToString("&"), AdminSongListResponse.serializer())
+    }
+
+    /**
+     * 让服务端从音频文件里解析标签并暂存封面到 OSS。
+     * 服务端要 Range 读 512KB + 可能上传封面，比较慢（OkHttp callTimeout 120s 足够）。
+     */
+    suspend fun adminFetchTags(id: Int): AdminFetchTagsResponse =
+        decodeOnly("POST", "/admin/songs/$id/fetch-tags", AdminFetchTagsResponse.serializer())
+
+    /** 应用勾选的标签字段（只更新非空的那些） */
+    suspend fun adminUpdateTags(id: Int, req: AdminUpdateTagsRequest): AdminUpdateTagsResponse =
+        sendDecoded(
+            "PATCH", "/admin/songs/$id/tags", req,
+            AdminUpdateTagsRequest.serializer(), AdminUpdateTagsResponse.serializer()
+        )
+
+    // ---------- 管理员：联网（网易云）标签 ----------
+
+    /**
+     * 联网搜索标签候选（服务端代理网易云：先搜索再补详情/封面，自带 8s 超时）。
+     * keyword 为空时服务端用「标题 + 歌手」自动拼。
+     */
+    suspend fun adminFetchOnlineTags(id: Int, keyword: String? = null): AdminOnlineTagsResponse =
+        sendDecoded(
+            "POST", "/admin/songs/$id/fetch-online-tags",
+            AdminFetchOnlineTagsRequest(keyword = keyword?.trim()?.takeIf { it.isNotEmpty() }),
+            AdminFetchOnlineTagsRequest.serializer(), AdminOnlineTagsResponse.serializer()
+        )
+
+    /** 应用选中的网易云候选字段；响应结构（success + 更新后整行）与本地标签一致 */
+    suspend fun adminApplyOnlineTags(id: Int, req: AdminApplyOnlineTagsRequest): AdminUpdateTagsResponse =
+        sendDecoded(
+            "POST", "/admin/songs/$id/apply-online-tags", req,
+            AdminApplyOnlineTagsRequest.serializer(), AdminUpdateTagsResponse.serializer()
+        )
+
     // ---------- 资源地址 ----------
 
     fun streamUrl(songId: Int): String = "$BASE/songs/$songId/stream"
 
     fun lyricsUrl(songId: Int): String = "$BASE/songs/$songId/lyrics"
 
+    /**
+     * 封面地址。
+     *
+     * 带 `?v=<cover_key>`：封面被换掉后（管理员标签工具应用解析封面 / 重新上传）URL 才会变，
+     * 否则 Coil 会按同一个 URL 命中原图的磁盘缓存，界面上看起来「换了封面却没变」。
+     * 后端 `/songs/{id}/cover` 只按 id 查库，多余的 query 参数会被忽略。
+     */
     fun coverUrl(song: Song): String? =
-        if (song.coverKey.isNullOrBlank()) null else "$BASE/songs/${song.id}/cover"
+        if (song.coverKey.isNullOrBlank()) null
+        else "$BASE/songs/${song.id}/cover?v=" + urlEncode(song.coverKey)
 
     fun avatarUrl(user: User): String =
         "$BASE/users/${user.id}/avatar?v=" + urlEncode(user.avatarKey ?: "default")
