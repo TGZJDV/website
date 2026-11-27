@@ -10,6 +10,8 @@
 //      → { songs: [{ id, name, artists:[{name}], album:{ name, picUrl }, duration }] }
 //      注意 ids 与 id **两个参数都要带**，只带一个会返回空；
 //      ids 支持一次传多个（5 条候选可用一次请求补齐封面）。
+//   3) 歌词：GET /api/song/lyric?id=<id>&lv=1&kv=1&tv=-1
+//      → { lrc:{ lyric }, tlyric:{ lyric }, klyric:{...}, ... }（明文 JSON）
 //
 // 可靠性约定：
 //   · 单次上游请求超时（默认 8s），超时/网络错误/非 2xx/JSON 解析失败
@@ -68,6 +70,12 @@ export type NeteaseSongDetail = {
 export type NeteaseCover = {
   bytes: Uint8Array;
   mime: string;
+};
+
+/** 歌词（LRC 原文 + 可选中英翻译） */
+export type NeteaseLyric = {
+  lyric: string | null;
+  translation: string | null;
 };
 
 // ---------- JSON 取值小工具（上游字段是不可信外部数据） ----------
@@ -167,7 +175,11 @@ export async function neteaseSongDetail(
  * 候选的封面通过一次批量详情请求补齐；详情失败/超时只让 coverUrl 为 null，
  * 不影响搜索本身（搜索接口本身不可用时才抛 NeteaseUnavailableError）。
  */
-export async function neteaseSearch(keyword: string, limit = 5): Promise<NeteaseCandidate[]> {
+export async function neteaseSearch(
+  keyword: string,
+  limit = 5,
+  enrichCover = true
+): Promise<NeteaseCandidate[]> {
   const kw = keyword.trim();
   if (!kw) return [];
 
@@ -196,7 +208,7 @@ export async function neteaseSearch(keyword: string, limit = 5): Promise<Netease
       coverUrl: null,
     });
   }
-  if (candidates.length === 0) return candidates;
+  if (!enrichCover || candidates.length === 0) return candidates;
 
   // 尽力补齐封面（短超时，失败静默降级为 coverUrl:null）
   try {
@@ -216,6 +228,21 @@ export async function neteaseSearch(keyword: string, limit = 5): Promise<Netease
     console.error('网易云封面补齐失败（忽略）:', err);
   }
   return candidates;
+}
+
+/**
+ * 取网易云歌词（含翻译）。
+ * 上游不可达 / 非 2xx 抛 NeteaseUnavailableError（路由层按“少几条候选”降级）；
+ * 正常响应但没有歌词时返回 { lyric: null, translation: null }。
+ */
+export async function neteaseLyric(id: number, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<NeteaseLyric> {
+  const url = `${NETEASE_BASE}/api/song/lyric?id=${id}&lv=1&kv=1&tv=-1`;
+  const data = await fetchNeteaseJson(url, timeoutMs);
+  const root = asRecord(data);
+  return {
+    lyric: asString(asRecord(root?.lrc)?.lyric),
+    translation: asString(asRecord(root?.tlyric)?.lyric),
+  };
 }
 
 /**

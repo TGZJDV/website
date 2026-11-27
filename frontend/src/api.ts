@@ -8,6 +8,11 @@ import type {
   AdminUser,
   AdminSong,
   FetchTagsResult,
+  FetchOnlineTagsResult,
+  ApplyOnlineTagsResult,
+  LyricCandidatesResult,
+  ImportSearchResult,
+  ImportPreviewResult,
   ClientRelease,
 } from './types';
 
@@ -164,6 +169,8 @@ export const songsApi = {
   get: (id: number) =>
     request<{ song: Song; favoriteCount: number; favorited?: boolean }>(`/songs/${id}`),
   lyrics: (id: number) => requestText(`/songs/${id}/lyrics`),
+  /** 歌词候选（登录用户即可：内嵌 / 网易云 / 翻译 / 当前使用） */
+  lyricCandidates: (id: number) => request<LyricCandidatesResult>(`/songs/${id}/lyric-candidates`),
   upload: (form: FormData) =>
     request<{ success: boolean; id: number }>('/songs', { method: 'POST', body: form }),
   presign: (data: {
@@ -284,6 +291,53 @@ export const adminApi = {
     request<{ success: boolean; song: Song }>(`/admin/songs/${id}/tags`, {
       method: 'PATCH',
       body: JSON.stringify(data),
+    }),
+
+  // ---------- 联网标签（网易云） ----------
+  /** 搜网易云候选（keyword 缺省时服务端用「歌曲标题 + 歌手」） */
+  fetchOnlineTags: (id: number, data: { keyword?: string } = {}) =>
+    request<FetchOnlineTagsResult>(`/admin/songs/${id}/fetch-online-tags`, {
+      method: 'POST',
+      body: JSON.stringify({ source: 'netease', ...data }),
+    }),
+  /** 应用网易云候选（按勾选写 title / artist / cover_key） */
+  applyOnlineTags: (
+    id: number,
+    data: {
+      sourceId: number;
+      apply: { title?: boolean; artist?: boolean; cover?: boolean };
+    }
+  ) =>
+    request<ApplyOnlineTagsResult>(`/admin/songs/${id}/apply-online-tags`, {
+      method: 'POST',
+      body: JSON.stringify({ source: 'netease', ...data }),
+    }),
+
+  // ---------- 歌词 ----------
+  /** 保存歌词到服务器（管理员；上传 OSS 并写 lyrics_key） */
+  saveLyric: (id: number, lrc: string) =>
+    request<{ success: boolean; song: Song }>(`/admin/songs/${id}/lyric`, {
+      method: 'POST',
+      body: JSON.stringify({ lrc }),
+    }),
+
+  // ---------- 联网导入歌曲 ----------
+  /** 搜音源（网易云，20 条） */
+  importSearch: (q: string, page = 1) =>
+    request<ImportSearchResult>(
+      `/admin/import/search?q=${encodeURIComponent(q)}&source=netease&page=${page}`
+    ),
+  /** 预览：元数据 + 音源可用性 + 是否已在曲库 */
+  importPreview: (sourceId: number) =>
+    request<ImportPreviewResult>('/admin/import/preview', {
+      method: 'POST',
+      body: JSON.stringify({ source: 'netease', sourceId }),
+    }),
+  /** 保存：下载音频 → OSS → 封面/歌词 → 写曲库 */
+  importSave: (sourceId: number, saveLyric = true) =>
+    request<{ success: boolean; song: Song }>('/admin/import/save', {
+      method: 'POST',
+      body: JSON.stringify({ source: 'netease', sourceId, saveLyric }),
     }),
 };
 

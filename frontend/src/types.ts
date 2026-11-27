@@ -132,3 +132,85 @@ export interface ClientRelease {
   /** 额外安装说明（多卷解压等） */
   installNote?: string | null;
 }
+
+/** 网易云搜索候选（联网标签） */
+export interface OnlineTagCandidate {
+  sourceId: number;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number | null;
+  coverUrl: string | null;
+}
+
+/** POST /admin/songs/:id/fetch-online-tags 的响应 */
+export interface FetchOnlineTagsResult {
+  success: boolean;
+  source: string;
+  query: string;
+  candidates: OnlineTagCandidate[];
+}
+
+/** POST /admin/songs/:id/apply-online-tags 的响应 */
+export interface ApplyOnlineTagsResult {
+  success: boolean;
+  song: Song;
+  applied: { title?: string; artist?: string; coverKey?: string };
+}
+
+/** 歌词候选来源 */
+export type LyricSource = 'embedded' | 'netease' | 'netease-translation' | 'stored';
+
+/** 单条歌词候选 */
+export interface LyricCandidate {
+  id: string;
+  source: LyricSource;
+  title: string;
+  subtitle: string | null;
+  lrc: string;
+  synced: boolean;
+}
+
+/** GET /songs/:id/lyric-candidates 的响应 */
+export interface LyricCandidatesResult {
+  success: boolean;
+  current: {
+    lyricsKey: string | null;
+    lrc: string | null;
+  };
+  candidates: LyricCandidate[];
+}
+
+/** 联网导入：音源搜索候选 */
+export interface ImportSearchCandidate {
+  sourceId: number;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number | null;
+  coverUrl: string | null;
+}
+
+/** GET /admin/import/search 的响应 */
+export interface ImportSearchResult {
+  success: boolean;
+  source: string;
+  query: string;
+  candidates: ImportSearchCandidate[];
+}
+
+/** POST /admin/import/preview 的响应 */
+export interface ImportPreviewResult {
+  success: boolean;
+  source: string;
+  sourceId: number;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number | null;
+  coverUrl: string | null;
+  audioUrl: string | null;
+  br: number | null;
+  sizeBytes: number | null;
+  existingSongId: number | null;
+}

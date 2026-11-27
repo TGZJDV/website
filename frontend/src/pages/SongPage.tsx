@@ -3,11 +3,47 @@ import { useParams, useNavigate } from 'react-router-dom';
 import Cover from '../components/Cover';
 import Avatar from '../components/Avatar';
 import AddToPlaylistModal from '../components/AddToPlaylistModal';
-import { songsApi, commentsApi, streamUrl } from '../api';
+import { adminApi, songsApi, commentsApi, streamUrl } from '../api';
 import { useAuthStore } from '../store/auth';
 import { usePlayerStore } from '../store/player';
 import { formatDuration, formatRelative } from '../utils/format';
-import type { Song, Comment } from '../types';
+import type { LyricCandidate, Song, Comment } from '../types';
+
+/** 歌词来源标签文案 */
+function sourceLabel(source: LyricCandidate['source']): string {
+  switch (source) {
+    case 'stored':
+      return '当前使用';
+    case 'embedded':
+      return '内嵌';
+    case 'netease':
+      return '网易云';
+    case 'netease-translation':
+      return '网易云·翻译';
+    default:
+      return source;
+  }
+}
+
+/** 去掉 [时间轴]/[元数据] 标签后的纯文本行（最多 limit 行，保留单个空行作分隔） */
+function toPlainLines(lrc: string, limit: number): string[] {
+  const out: string[] = [];
+  for (const raw of lrc.split(/\r?\n/)) {
+    const text = raw.replace(/\[[^\]]*\]/g, '').trim();
+    if (!text) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+    out.push(text);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** 歌词非空行数 */
+function lyricLineCount(lrc: string): number {
+  return lrc.split(/\r?\n/).filter((line) => line.trim()).length;
+}
 
 /** 歌曲详情页：播放、收藏、评论 */
 export default function SongPage() {
@@ -27,25 +63,41 @@ export default function SongPage() {
   const [loading, setLoading] = useState(true);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
+  // 歌词：当前歌词 / 来源候选 / 预览态（预览只影响本页显示，不改服务器）
+  const [lyrics, setLyrics] = useState<string | null>(null);
+  const [showSources, setShowSources] = useState(false);
+  const [candidates, setCandidates] = useState<LyricCandidate[] | null>(null);
+  const [candidatesLoading, setCandidatesLoading] = useState(false);
+  const [lyricMsg, setLyricMsg] = useState<string | null>(null);
+  const [preview, setPreview] = useState<LyricCandidate | null>(null);
+  const [savingLyric, setSavingLyric] = useState(false);
+
   // 是否正在播放这首歌
   const isCurrent = player.current?.id === songId;
   const isPlaying = isCurrent && player.playing;
 
-  // 加载歌曲与评论
+  // 加载歌曲与评论、当前歌词
   useEffect(() => {
     if (!Number.isFinite(songId)) return;
     setLoading(true);
     setComments([]);
+    setLyrics(null);
+    setPreview(null);
+    setShowSources(false);
+    setCandidates(null);
+    setLyricMsg(null);
 
     Promise.all([
       songsApi.get(songId).catch(() => null),
       commentsApi.list(songId).catch(() => null),
-    ]).then(([songRes, commentRes]) => {
+      songsApi.lyrics(songId).catch(() => null),
+    ]).then(([songRes, commentRes, lyricText]) => {
       if (songRes) {
         setSong(songRes.song);
         setFavoriteCount(songRes.favoriteCount);
       }
       if (commentRes) setComments(commentRes.comments);
+      setLyrics(lyricText);
       setLoading(false);
     });
   }, [songId]);
@@ -108,6 +160,51 @@ export default function SongPage() {
     }
   };
 
+  /** 展开/收起歌词来源候选（首次展开时拉取；登录用户即可预览） */
+  const toggleSources = async () => {
+    if (showSources) {
+      setShowSources(false);
+      return;
+    }
+    setShowSources(true);
+    setLyricMsg(null);
+    if (!user) {
+      setLyricMsg('登录后才能预览不同来源的歌词');
+      return;
+    }
+    if (candidates) return;
+    setCandidatesLoading(true);
+    try {
+      const res = await songsApi.lyricCandidates(songId);
+      setCandidates(res.candidates);
+      if (res.candidates.length === 0) setLyricMsg('没有找到可用的歌词候选');
+    } catch (e) {
+      setLyricMsg(e instanceof Error ? e.message : '获取歌词候选失败');
+    } finally {
+      setCandidatesLoading(false);
+    }
+  };
+
+  /** 保存预览中的歌词到服务器（仅管理员；上传 OSS + 写 lyrics_key） */
+  const saveLyric = async () => {
+    if (!preview) return;
+    setSavingLyric(true);
+    setLyricMsg(null);
+    try {
+      const res = await adminApi.saveLyric(songId, preview.lrc);
+      setSong(res.song);
+      setLyrics(preview.lrc);
+      setPreview(null);
+      setCandidates(null); // 下次展开来源时重新拉取（含新的 stored 候选）
+      setShowSources(false);
+      setLyricMsg('歌词已保存');
+    } catch (e) {
+      setLyricMsg(e instanceof Error ? e.message : '歌词保存失败');
+    } finally {
+      setSavingLyric(false);
+    }
+  };
+
   if (loading) {
     return <p className="py-20 text-center text-muted">加载中…</p>;
   }
@@ -122,6 +219,10 @@ export default function SongPage() {
       </div>
     );
   }
+
+  // 歌词区显示内容：预览候选优先，否则当前歌词；最多显示 40 行
+  const displayText = preview ? preview.lrc : lyrics ?? '';
+  const displayLines = displayText ? toPlainLines(displayText, 40) : [];
 
   return (    <div className="mx-auto max-w-5xl px-4 py-6">
       {actionMsg && (
@@ -166,6 +267,101 @@ export default function SongPage() {
 
           <audio className="mt-4 w-full" controls src={streamUrl(song.id)} preload="none" />
         </div>
+      </div>
+
+      {/* 歌词：切换来源 / 预览 / 管理员保存 */}
+      <div className="card mt-8">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">歌词</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            {preview && user?.is_admin === 1 && (
+              <button
+                className="btn-primary !px-3 !py-1.5 text-xs"
+                disabled={savingLyric}
+                onClick={() => void saveLyric()}
+              >
+                {savingLyric ? '保存中…' : '保存到服务器'}
+              </button>
+            )}
+            {preview && (
+              <button
+                className="btn-ghost !px-3 !py-1.5 text-xs"
+                onClick={() => {
+                  setPreview(null);
+                  setLyricMsg(null);
+                }}
+              >
+                返回当前歌词
+              </button>
+            )}
+            <button className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => void toggleSources()}>
+              {showSources ? '收起歌词来源' : '切换歌词来源'}
+            </button>
+          </div>
+        </div>
+
+        {preview && (
+          <div className="mb-2 rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary">
+            预览中：{sourceLabel(preview.source)} · {preview.title}
+            {user?.is_admin === 1 ? '（点「保存到服务器」后才会替换线上歌词）' : '（仅预览，不会修改服务器歌词）'}
+          </div>
+        )}
+        {lyricMsg && (
+          <div className="mb-2 rounded-lg bg-surface3/60 px-3 py-1.5 text-xs text-muted">{lyricMsg}</div>
+        )}
+
+        {showSources && (
+          <div className="mb-3">
+            {candidatesLoading ? (
+              <p className="py-4 text-center text-sm text-muted">正在获取歌词候选…</p>
+            ) : !candidates || candidates.length === 0 ? (
+              <p className="py-4 text-center text-sm text-muted">没有可用的歌词候选</p>
+            ) : (
+              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                {candidates.map((c) => (
+                  <button
+                    key={c.id}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left transition ${
+                      preview?.id === c.id
+                        ? 'bg-primary/10 ring-1 ring-primary/40'
+                        : 'bg-surface3/40 hover:bg-surface3/70'
+                    }`}
+                    onClick={() => {
+                      setPreview(c);
+                      setLyricMsg(null);
+                    }}
+                  >
+                    <span className="shrink-0 rounded-full bg-surface3 px-2 py-0.5 text-[11px] text-muted">
+                      {sourceLabel(c.source)}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm">{c.title}</span>
+                      <span className="block truncate text-xs text-muted">
+                        {c.subtitle ? `${c.subtitle} · ` : ''}
+                        {c.synced ? '带时间轴' : '纯文本'} · {lyricLineCount(c.lrc)} 行
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {displayLines.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted">暂无歌词</p>
+        ) : (
+          <div className="max-h-80 overflow-y-auto rounded-lg bg-surface3/30 px-4 py-3">
+            {displayLines.map((line, index) => (
+              <p key={index} className="py-0.5 text-sm leading-relaxed">
+                {line || '\u00A0'}
+              </p>
+            ))}
+            {toPlainLines(displayText, 41).length > 40 && (
+              <p className="py-1 text-center text-xs text-muted">（预览最多显示 40 行）</p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 评论区 */}

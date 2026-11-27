@@ -10,6 +10,7 @@ import songRoutes from './routes/songs';
 import playlistRoutes from './routes/playlists';
 import commentRoutes from './routes/comments';
 import adminRoutes from './routes/admin';
+import importRoutes from './routes/import';
 import downloadRoutes from './routes/download';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -27,6 +28,7 @@ app.route('/api/songs', songRoutes);
 app.route('/api/playlists', playlistRoutes);
 app.route('/api/comments', commentRoutes);
 app.route('/api/admin', adminRoutes);
+app.route('/api/admin/import', importRoutes);
 app.route('/api/download', downloadRoutes);
 
 // 404

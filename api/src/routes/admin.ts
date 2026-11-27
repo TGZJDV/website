@@ -467,4 +467,62 @@ app.post(
   }
 );
 
+// ============================================================
+// 歌词保存（管理员）：把选中/编辑过的歌词文本上传 OSS 并写 lyrics_key
+//   POST /api/admin/songs/:id/lyric   body { lrc }
+// ============================================================
+
+/** 歌词文本上限（与上传歌词一致：512KB） */
+const MAX_LYRIC_BYTES = 512 * 1024;
+
+const saveLyricSchema = z.object({
+  lrc: z.string(),
+});
+
+app.post(
+  '/songs/:id/lyric',
+  authRequired,
+  requireAdmin,
+  zValidator('json', saveLyricSchema, (result, c) => {
+    if (!result.success) return c.json({ error: '参数格式不正确' }, 400);
+  }),
+  async (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isFinite(id)) return c.json({ error: '参数错误' }, 400);
+
+    const { lrc } = c.req.valid('json');
+    const text = lrc.trim();
+    if (!text) return c.json({ error: '歌词内容不能为空' }, 400);
+
+    const bytes = new TextEncoder().encode(text);
+    if (bytes.length > MAX_LYRIC_BYTES) return c.json({ error: '歌词不能超过 512KB' }, 400);
+
+    const song = await c.env.DB.prepare('SELECT id FROM songs WHERE id = ?').bind(id).first();
+    if (!song) return c.json({ error: '歌曲不存在' }, 404);
+
+    // 新 key 带时间戳：旧歌词文件保留（不删，留作历史），但 lyrics_key 指向新文件
+    const lyricsKey = `lyrics/${id}-${Date.now()}.lrc`;
+    try {
+      await s3(c.env).put(lyricsKey, bytes, 'text/plain; charset=utf-8');
+    } catch (err) {
+      console.error('歌词上传失败:', err);
+      return c.json({ error: '歌词上传失败，请稍后再试' }, 502);
+    }
+
+    await c.env.DB.prepare('UPDATE songs SET lyrics_key = ? WHERE id = ?')
+      .bind(lyricsKey, id)
+      .run();
+
+    const updated = await c.env.DB.prepare(
+      `SELECT s.*, u.username AS uploader_name, u.title AS uploader_title
+       FROM songs s JOIN users u ON s.uploader_id = u.id WHERE s.id = ?`
+    )
+      .bind(id)
+      .first();
+    if (!updated) return c.json({ error: '歌曲不存在' }, 404);
+
+    return c.json({ success: true, song: toPublicSong(updated as Record<string, unknown>) });
+  }
+);
+
 export default app;

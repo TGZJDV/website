@@ -8,6 +8,8 @@ import type { Env, AppVariables } from '../types';
 import { authRequired, verifyJwt } from '../auth';
 import { toPublicSong, getExtension, makeKey } from '../utils';
 import { s3 } from '../storage';
+import { parseAudioTags } from '../id3';
+import { neteaseLyric, neteaseSearch } from '../netease';
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -135,6 +137,139 @@ app.get('/:id/lyrics', async (c) => {
   if (text === null) return c.json({ error: '歌词文件不存在' }, 404);
 
   return new Response(text, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+});
+
+// ---------- 歌词候选（登录用户即可：内嵌 / 网易云 / 网易云翻译 / 当前使用） ----------
+
+/** LRC 是否带 [mm:ss] 时间轴 */
+function lrcHasTimeline(text: string): boolean {
+  return /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/.test(text);
+}
+
+app.get('/:id/lyric-candidates', authRequired, async (c) => {
+  const id = Number(c.req.param('id'));
+  if (!Number.isFinite(id)) return c.json({ error: '参数错误' }, 400);
+
+  const song = await c.env.DB.prepare(
+    'SELECT id, title, artist, lyrics_key, audio_key FROM songs WHERE id = ?'
+  )
+    .bind(id)
+    .first();
+  if (!song) return c.json({ error: '歌曲不存在' }, 404);
+
+  const storage = s3(c.env);
+  const lyricsKey = song.lyrics_key ? String(song.lyrics_key) : null;
+
+  type LyricCandidate = {
+    id: string;
+    source: 'embedded' | 'netease' | 'netease-translation' | 'stored';
+    title: string;
+    subtitle: string | null;
+    lrc: string;
+    synced: boolean;
+  };
+  const candidates: LyricCandidate[] = [];
+
+  // 1) 当前使用的歌词（数据库 lyrics_key -> OSS 文本）
+  let currentLrc: string | null = null;
+  if (lyricsKey) {
+    const text = await storage.getText(lyricsKey).catch(() => null);
+    if (text && text.trim()) currentLrc = text;
+  }
+
+  // 2) 音频内嵌歌词（ID3 USLT / FLAC LYRICS，取前 512KB 尽力而为）
+  try {
+    const head = await storage.getHead(String(song.audio_key), 512 * 1024);
+    if (head && head.bytes.length > 0) {
+      const tags = parseAudioTags(head.bytes);
+      const embedded = tags.lyrics?.trim();
+      if (embedded) {
+        candidates.push({
+          id: 'embedded',
+          source: 'embedded',
+          title: '内嵌歌词（音频文件）',
+          subtitle: null,
+          lrc: embedded,
+          synced: lrcHasTimeline(embedded),
+        });
+      }
+    }
+  } catch (err) {
+    console.error('读取内嵌歌词失败（忽略）:', err);
+  }
+
+  // 3) 网易云：标题 + 歌手 搜前 3 首，每首一条歌词候选；有翻译再加一条
+  const keyword = [String(song.title ?? ''), String(song.artist ?? '')]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' ');
+  if (keyword) {
+    try {
+      // 第三种参数 false：歌词场景不需要封面，省一次详情请求
+      const songs = await neteaseSearch(keyword, 3, false);
+      const lyrics = await Promise.all(
+        songs.slice(0, 3).map(async (item) => {
+          try {
+            return { item, lyric: await neteaseLyric(item.sourceId, 6000) };
+          } catch (err) {
+            console.error(`网易云歌词获取失败（忽略） id=${item.sourceId}:`, err);
+            return null;
+          }
+        })
+      );
+
+      for (const entry of lyrics) {
+        if (!entry) continue;
+        const { item, lyric } = entry;
+        const raw = lyric.lyric?.trim();
+        if (!raw) continue;
+
+        const label = `${item.title}${item.artist ? ` - ${item.artist}` : ''}`;
+        candidates.push({
+          id: `netease-${item.sourceId}`,
+          source: 'netease',
+          title: label,
+          subtitle: item.album,
+          lrc: raw,
+          synced: lrcHasTimeline(raw),
+        });
+
+        // 有翻译时额外一条：正文 = 原文 + 空行 + 翻译（客户端可直接预览）
+        const translation = lyric.translation?.trim();
+        if (translation) {
+          candidates.push({
+            id: `netease-translation-${item.sourceId}`,
+            source: 'netease-translation',
+            title: `${label}（翻译）`,
+            subtitle: item.album,
+            lrc: `${raw}\n\n${translation}`,
+            synced: lrcHasTimeline(raw),
+          });
+        }
+      }
+    } catch (err) {
+      // 网易云不可达只少几条候选，不影响接口本身
+      console.error('网易云歌词候选获取失败（忽略）:', err);
+    }
+  }
+
+  // 4) 当前使用也作为一条候选（放最前，方便对照）
+  if (currentLrc) {
+    candidates.unshift({
+      id: 'stored',
+      source: 'stored',
+      title: '当前使用的歌词',
+      subtitle: lyricsKey,
+      lrc: currentLrc,
+      synced: lrcHasTimeline(currentLrc),
+    });
+  }
+
+  return c.json({
+    success: true,
+    current: { lyricsKey, lrc: currentLrc },
+    candidates,
+  });
 });
 
 // ---------- 预签名上传：前端直传 OSS（避免 Worker 中转，上传更快） ----------

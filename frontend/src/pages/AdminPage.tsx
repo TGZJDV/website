@@ -2,7 +2,29 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { adminApi, coverUrl } from '../api';
 import { useAuthStore } from '../store/auth';
-import type { AdminSong, AdminUser, FetchTagsResult, ParsedAudioTags } from '../types';
+import type {
+  AdminSong,
+  AdminUser,
+  FetchOnlineTagsResult,
+  FetchTagsResult,
+  ImportPreviewResult,
+  ImportSearchCandidate,
+  ImportSearchResult,
+  OnlineTagCandidate,
+  ParsedAudioTags,
+} from '../types';
+
+/** 网易云 CDN 缩略图（支持 ?param=WxH，节省流量） */
+function onlineThumb(url: string): string {
+  return url.includes('?') ? `${url}&param=100y100` : `${url}?param=100y100`;
+}
+
+/** 毫秒时长 -> mm:ss */
+function formatDurationMs(ms: number | null): string {
+  if (!ms || ms <= 0) return '--:--';
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
 
 /** 管理员面板：用户管理（列表 / 封禁 / 头衔 / 用户名 / 删除 / 管理员）+ 歌曲标签 */
 export default function AdminPage() {
@@ -148,6 +170,8 @@ export default function AdminPage() {
       {editUser && <EditUserModal user={editUser} meId={me?.id} onClose={() => setEditUser(null)} onSaved={load} onFlash={flash} />}
 
       <SongTagsSection onFlash={flash} />
+
+      <ImportSection onFlash={flash} />
     </div>
   );
 }
@@ -314,6 +338,20 @@ function SongTagsSection({ onFlash }: { onFlash: (e: unknown) => void }) {
   const [coverNonce, setCoverNonce] = useState(0);
   const [tip, setTip] = useState<string | null>(null);
 
+  // 来源切换：本地文件解析 / 联网（网易云）
+  const [mode, setMode] = useState<'local' | 'online'>('local');
+  const [onlineQuery, setOnlineQuery] = useState('');
+  const [onlineLoading, setOnlineLoading] = useState(false);
+  const [onlineResult, setOnlineResult] = useState<FetchOnlineTagsResult | null>(null);
+  const [selectedSourceId, setSelectedSourceId] = useState<number | null>(null);
+  const [applyFlags, setApplyFlags] = useState<{ title: boolean; artist: boolean; cover: boolean }>({
+    title: true,
+    artist: true,
+    cover: false,
+  });
+  const [onlineApplying, setOnlineApplying] = useState(false);
+  const [onlineTip, setOnlineTip] = useState<string | null>(null);
+
   const load = async (targetPage: number, keyword: string) => {
     setLoading(true);
     try {
@@ -340,9 +378,15 @@ function SongTagsSection({ onFlash }: { onFlash: (e: unknown) => void }) {
   /** 读取某首歌的服务端标签 */
   const readTags = async (song: AdminSong) => {
     setActive(song);
+    setMode('local');
     setResult(null);
     setTip(null);
     setChecked({});
+    // 联网入口的默认搜索词：当前标题 + 歌手
+    setOnlineQuery([song.title, song.artist].filter(Boolean).join(' ').trim());
+    setOnlineResult(null);
+    setSelectedSourceId(null);
+    setOnlineTip(null);
     setFetching(true);
     try {
       const res = await adminApi.fetchSongTags(song.id);
@@ -412,7 +456,84 @@ function SongTagsSection({ onFlash }: { onFlash: (e: unknown) => void }) {
     }
   };
 
+  /** 选中网易云候选：默认勾选标题 / 歌手，有封面则勾封面 */
+  const selectCandidate = (candidate: OnlineTagCandidate) => {
+    setSelectedSourceId(candidate.sourceId);
+    setApplyFlags({ title: true, artist: true, cover: !!candidate.coverUrl });
+  };
+
+  /** 联网：搜索网易云候选 */
+  const searchOnline = async () => {
+    if (!active) return;
+    setOnlineLoading(true);
+    setOnlineTip(null);
+    setOnlineResult(null);
+    setSelectedSourceId(null);
+    try {
+      const res = await adminApi.fetchOnlineTags(active.id, {
+        keyword: onlineQuery.trim() || undefined,
+      });
+      setOnlineResult(res);
+      const first = res.candidates[0];
+      if (first) selectCandidate(first);
+      else setOnlineTip('网易云没有搜到匹配歌曲，换个关键词试试');
+    } catch (e) {
+      onFlash(e);
+    } finally {
+      setOnlineLoading(false);
+    }
+  };
+
+  /** 联网：应用选中候选（标题 / 歌手 / 封面） */
+  const applyOnline = async () => {
+    if (!active || !selectedCandidate) return;
+    const apply = {
+      title: applyFlags.title || undefined,
+      artist: applyFlags.artist || undefined,
+      cover: applyFlags.cover || undefined,
+    };
+    if (!apply.title && !apply.artist && !apply.cover) {
+      setOnlineTip('请先勾选要应用的字段');
+      return;
+    }
+    setOnlineApplying(true);
+    setOnlineTip(null);
+    try {
+      const res = await adminApi.applyOnlineTags(active.id, {
+        sourceId: selectedCandidate.sourceId,
+        apply,
+      });
+      const nextCurrent = {
+        title: res.song.title,
+        artist: res.song.artist,
+        genre: res.song.genre,
+        cover_key: res.song.cover_key,
+      };
+      setResult((prev) => (prev ? { ...prev, current: nextCurrent } : prev));
+      setActive((prev) =>
+        prev
+          ? {
+              ...prev,
+              title: res.song.title,
+              artist: res.song.artist,
+              genre: res.song.genre,
+              cover_key: res.song.cover_key,
+            }
+          : prev
+      );
+      setCoverNonce((n) => n + 1);
+      setOnlineTip('已应用网易云标签');
+      void load(page, q);
+    } catch (e) {
+      onFlash(e);
+    } finally {
+      setOnlineApplying(false);
+    }
+  };
+
   const parsed: ParsedAudioTags | undefined = result?.parsed;
+  const selectedCandidate =
+    onlineResult?.candidates.find((c) => c.sourceId === selectedSourceId) ?? null;
   const current = result?.current;
   const pageCount = Math.max(1, Math.ceil(total / limit));
   const hasTags = !!(
@@ -434,7 +555,7 @@ function SongTagsSection({ onFlash }: { onFlash: (e: unknown) => void }) {
         <div>
           <h2 className="text-xl font-bold">🏷 歌曲标签</h2>
           <p className="mt-1 text-sm text-muted">
-            服务端解析音频内嵌 ID3 / FLAC 标签，勾选后写入歌曲信息（只取文件前 512KB）
+            服务端解析音频内嵌 ID3 / FLAC 标签，或联网从网易云匹配；勾选后写入歌曲信息
           </p>
         </div>
         <form
@@ -526,16 +647,12 @@ function SongTagsSection({ onFlash }: { onFlash: (e: unknown) => void }) {
           )}
         </div>
 
-        {/* 右：解析结果 + 勾选应用 */}
+        {/* 右：本地解析 / 联网候选 + 勾选应用 */}
         <div className="card !p-4">
           {!active ? (
             <p className="py-12 text-center text-sm text-muted">
               ← 在左侧选择一首歌，点「读取标签」
             </p>
-          ) : fetching ? (
-            <p className="py-12 text-center text-sm text-muted">正在读取音频并解析标签…</p>
-          ) : !result ? (
-            <p className="py-12 text-center text-sm text-muted">读取失败，可重新点一次「读取标签」</p>
           ) : (
             <>
               <div className="mb-3 flex items-start justify-between gap-2">
@@ -551,12 +668,42 @@ function SongTagsSection({ onFlash }: { onFlash: (e: unknown) => void }) {
                     setActive(null);
                     setResult(null);
                     setTip(null);
+                    setOnlineResult(null);
+                    setOnlineTip(null);
+                    setMode('local');
                   }}
                 >
                   收起
                 </button>
               </div>
 
+              {/* 标签来源切换：本地文件解析 / 联网（网易云） */}
+              <div className="mb-3 flex gap-1 rounded-lg bg-surface3/50 p-1 text-xs">
+                <button
+                  className={`flex-1 rounded-md px-2 py-1.5 transition ${
+                    mode === 'local' ? 'bg-primary/20 font-medium text-primary' : 'text-muted hover:text-text'
+                  }`}
+                  onClick={() => setMode('local')}
+                >
+                  本地文件解析
+                </button>
+                <button
+                  className={`flex-1 rounded-md px-2 py-1.5 transition ${
+                    mode === 'online' ? 'bg-primary/20 font-medium text-primary' : 'text-muted hover:text-text'
+                  }`}
+                  onClick={() => setMode('online')}
+                >
+                  联网（网易云）
+                </button>
+              </div>
+
+              {mode === 'local' ? (
+                fetching ? (
+                  <p className="py-12 text-center text-sm text-muted">正在读取音频并解析标签…</p>
+                ) : !result ? (
+                  <p className="py-12 text-center text-sm text-muted">读取失败，可重新点一次「读取标签」</p>
+                ) : (
+                  <>
               {tip && (
                 <div className="mb-3 rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary">{tip}</div>
               )}
@@ -669,6 +816,379 @@ function SongTagsSection({ onFlash }: { onFlash: (e: unknown) => void }) {
                   onClick={() => void applyTags()}
                 >
                   {applying ? '应用中…' : '应用选中字段'}
+                </button>
+              </div>
+                  </>
+                )
+              ) : (
+                <>
+                  <form
+                    className="mb-3 flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void searchOnline();
+                    }}
+                  >
+                    <input
+                      className="input-base !text-sm"
+                      placeholder="网易云搜索：歌名 / 歌手"
+                      value={onlineQuery}
+                      onChange={(e) => setOnlineQuery(e.target.value)}
+                    />
+                    <button
+                      className="btn-ghost shrink-0 !px-3 !py-1.5 text-xs"
+                      type="submit"
+                      disabled={onlineLoading || !onlineQuery.trim()}
+                    >
+                      {onlineLoading ? '搜索中…' : '搜索'}
+                    </button>
+                  </form>
+
+                  {onlineTip && (
+                    <div className="mb-2 rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary">
+                      {onlineTip}
+                    </div>
+                  )}
+
+                  {onlineLoading ? (
+                    <p className="py-10 text-center text-sm text-muted">正在向网易云查询…</p>
+                  ) : !onlineResult ? (
+                    <p className="py-10 text-center text-sm text-muted">
+                      点「搜索」从网易云获取候选（默认用当前标题 + 歌手）
+                    </p>
+                  ) : onlineResult.candidates.length === 0 ? (
+                    <p className="py-10 text-center text-sm text-muted">没有候选，换个关键词试试</p>
+                  ) : (
+                    <>
+                      <div className="max-h-[20rem] space-y-2 overflow-y-auto pr-1">
+                        {onlineResult.candidates.map((c) => {
+                          const selected = c.sourceId === selectedSourceId;
+                          return (
+                            <label
+                              key={c.sourceId}
+                              className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 ${
+                                selected ? 'bg-primary/10 ring-1 ring-primary/40' : 'bg-surface3/40'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name="netease-candidate"
+                                className="h-4 w-4 shrink-0 accent-primary"
+                                checked={selected}
+                                onChange={() => selectCandidate(c)}
+                              />
+                              {c.coverUrl ? (
+                                <img
+                                  src={onlineThumb(c.coverUrl)}
+                                  alt=""
+                                  className="h-10 w-10 shrink-0 rounded object-cover"
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <div className="h-10 w-10 shrink-0 rounded bg-surface3" />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-sm">{c.title || '（无标题）'}</div>
+                                <div className="truncate text-xs text-muted">
+                                  {c.artist || '未知歌手'}
+                                  {c.album ? ` · ${c.album}` : ''}
+                                  {c.durationMs ? ` · ${formatDurationMs(c.durationMs)}` : ''}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-3 space-y-2">
+                        <label className="flex items-center justify-between rounded-lg bg-surface3/50 px-3 py-2">
+                          <span className="text-sm">标题</span>
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-primary"
+                            checked={applyFlags.title}
+                            onChange={(e) => setApplyFlags({ ...applyFlags, title: e.target.checked })}
+                          />
+                        </label>
+                        <label className="flex items-center justify-between rounded-lg bg-surface3/50 px-3 py-2">
+                          <span className="text-sm">歌手</span>
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-primary"
+                            checked={applyFlags.artist}
+                            onChange={(e) => setApplyFlags({ ...applyFlags, artist: e.target.checked })}
+                          />
+                        </label>
+                        <label
+                          className={`flex items-center justify-between rounded-lg px-3 py-2 ${
+                            selectedCandidate?.coverUrl
+                              ? 'bg-surface3/50'
+                              : 'bg-surface3/30 opacity-60'
+                          }`}
+                        >
+                          <span className="text-sm">
+                            封面{selectedCandidate?.coverUrl ? '' : '（该候选无封面）'}
+                          </span>
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-primary"
+                            disabled={!selectedCandidate?.coverUrl}
+                            checked={applyFlags.cover && !!selectedCandidate?.coverUrl}
+                            onChange={(e) => setApplyFlags({ ...applyFlags, cover: e.target.checked })}
+                          />
+                        </label>
+                      </div>
+
+                      <div className="mt-4 flex items-center justify-end gap-2">
+                        <button
+                          className="btn-primary !px-4 !py-1.5 text-xs"
+                          disabled={onlineApplying || !selectedCandidate}
+                          onClick={() => void applyOnline()}
+                        >
+                          {onlineApplying ? '应用中…' : '应用选中字段'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** 文件大小文案 */
+function formatBytes(bytes: number | null): string {
+  if (!bytes || bytes <= 0) return '大小未知';
+  return bytes >= 1024 * 1024 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
+}
+
+/**
+ * 「联网导入歌曲」区块：搜音源（网易云）→ 预览（音源可用性 / 是否已在曲库）
+ * → 下载音频 + 封面 + 歌词 → 写入曲库。
+ */
+function ImportSection({ onFlash }: { onFlash: (e: unknown) => void }) {
+  const [q, setQ] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<ImportSearchResult | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [saveLyric, setSaveLyric] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const search = async () => {
+    const keyword = q.trim();
+    if (!keyword) {
+      setMsg('请输入搜索关键词');
+      return;
+    }
+    setLoading(true);
+    setMsg(null);
+    setResult(null);
+    setPreview(null);
+    setSelectedId(null);
+    try {
+      const res = await adminApi.importSearch(keyword);
+      setResult(res);
+      if (res.candidates.length === 0) setMsg('没有搜到歌曲，换个关键词试试');
+    } catch (e) {
+      onFlash(e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const doPreview = async (candidate: ImportSearchCandidate) => {
+    setSelectedId(candidate.sourceId);
+    setPreview(null);
+    setPreviewing(true);
+    setMsg(null);
+    try {
+      setPreview(await adminApi.importPreview(candidate.sourceId));
+    } catch (e) {
+      onFlash(e);
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const doSave = async () => {
+    if (!preview) return;
+    setSaving(true);
+    setMsg(null);
+    try {
+      const res = await adminApi.importSave(preview.sourceId, saveLyric);
+      setMsg(
+        `导入成功：#${res.song.id}《${res.song.title}》· 时长 ${formatDurationMs(res.song.duration * 1000)}`
+      );
+      setPreview(null);
+      setSelectedId(null);
+    } catch (e) {
+      onFlash(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="mt-10 border-t border-white/10 pt-8">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold">⬇ 联网导入歌曲</h2>
+          <p className="mt-1 text-sm text-muted">
+            从网易云搜索并导入（下载音频 → 转存封面/歌词 → 写入曲库）
+          </p>
+        </div>
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
+        >
+          <input
+            className="input-base !w-64"
+            placeholder="歌曲名 / 歌手"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <button className="btn-ghost !px-3 !py-1.5 text-xs" type="submit" disabled={loading}>
+            {loading ? '搜索中…' : '搜索'}
+          </button>
+        </form>
+      </div>
+
+      {msg && (
+        <div
+          className="mb-3 rounded-lg bg-primary/10 px-3 py-1.5 text-xs text-primary"
+          onClick={() => setMsg(null)}
+        >
+          {msg}
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* 左：音源搜索结果 */}
+        <div>
+          {loading ? (
+            <p className="py-6 text-center text-sm text-muted">正在搜索音源…</p>
+          ) : !result ? (
+            <p className="py-6 text-center text-sm text-muted">输入关键词搜索要导入的歌曲</p>
+          ) : result.candidates.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted">没有搜到歌曲</p>
+          ) : (
+            <div className="max-h-[26rem] space-y-2 overflow-y-auto pr-1">
+              {result.candidates.map((c) => {
+                const selected = c.sourceId === selectedId;
+                return (
+                  <div
+                    key={c.sourceId}
+                    className={`card flex items-center gap-3 !p-2.5 ${selected ? 'ring-1 ring-primary' : ''}`}
+                  >
+                    {c.coverUrl ? (
+                      <img
+                        src={onlineThumb(c.coverUrl)}
+                        alt=""
+                        className="h-10 w-10 shrink-0 rounded object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="h-10 w-10 shrink-0 rounded bg-surface3" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium">{c.title}</div>
+                      <div className="truncate text-xs text-muted">
+                        {c.artist || '未知歌手'}
+                        {c.album ? ` · ${c.album}` : ''}
+                        {c.durationMs ? ` · ${formatDurationMs(c.durationMs)}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      className="btn-ghost shrink-0 !px-2.5 !py-1 text-xs"
+                      disabled={previewing}
+                      onClick={() => void doPreview(c)}
+                    >
+                      {selected && previewing ? '检查中…' : '预览'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 右：预览与导入 */}
+        <div className="card !p-4">
+          {selectedId === null ? (
+            <p className="py-12 text-center text-sm text-muted">← 搜索后点「预览」检查音源</p>
+          ) : previewing ? (
+            <p className="py-12 text-center text-sm text-muted">正在检查音源（可能较慢）…</p>
+          ) : !preview ? (
+            <p className="py-12 text-center text-sm text-muted">预览失败，请重试</p>
+          ) : (
+            <>
+              <div className="flex items-start gap-3">
+                {preview.coverUrl ? (
+                  <img
+                    src={onlineThumb(preview.coverUrl)}
+                    alt="封面"
+                    className="h-20 w-20 shrink-0 rounded object-cover"
+                  />
+                ) : (
+                  <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded bg-surface3 text-[10px] text-muted">
+                    无封面
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="truncate font-medium">{preview.title}</div>
+                  <div className="truncate text-sm text-muted">{preview.artist || '未知歌手'}</div>
+                  <div className="truncate text-xs text-muted">
+                    {preview.album || '未知专辑'}
+                    {preview.durationMs ? ` · ${formatDurationMs(preview.durationMs)}` : ''}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-3 space-y-1.5 text-xs">
+                {preview.audioUrl ? (
+                  <p className="rounded-lg bg-primary/10 px-3 py-1.5 text-primary">
+                    可导入 · {preview.br ? `${preview.br}kbps` : '码率未知'} ·{' '}
+                    {formatBytes(preview.sizeBytes)}
+                  </p>
+                ) : (
+                  <p className="rounded-lg bg-red-500/10 px-3 py-1.5 text-red-400">
+                    无可用音源（可能是 VIP 或版权限制），无法导入
+                  </p>
+                )}
+                {preview.existingSongId !== null && (
+                  <p className="rounded-lg bg-surface3/60 px-3 py-1.5 text-muted">
+                    曲库已有同名歌曲（#{preview.existingSongId}），保存会返回 409
+                  </p>
+                )}
+              </div>
+
+              <label className="mt-3 flex items-center justify-between rounded-lg bg-surface3/50 px-3 py-2">
+                <span className="text-sm">同时保存歌词</span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-primary"
+                  checked={saveLyric}
+                  onChange={(e) => setSaveLyric(e.target.checked)}
+                />
+              </label>
+
+              <div className="mt-4 flex items-center justify-end">
+                <button
+                  className="btn-primary !px-4 !py-1.5 text-xs"
+                  disabled={saving || !preview.audioUrl || preview.existingSongId !== null}
+                  onClick={() => void doSave()}
+                >
+                  {saving ? '导入中…（下载音频）' : '导入到曲库'}
                 </button>
               </div>
             </>

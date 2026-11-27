@@ -6,9 +6,9 @@
 //
 // 支持范围：
 //   · ID3v2.2 / ID3v2.3 / ID3v2.4（MP3 等）：TIT2 TPE1 TALB TCON
-//     TYER / TDRC / TRCK / APIC（v2.2 对应 TT2 TP1 TAL TCO TYE TRK PIC）
+//     TYER / TDRC / TRCK / APIC / USLT（v2.2 对应 TT2 TP1 TAL TCO TYE TRK PIC ULT）
 //   · ID3v1 / ID3v1.1（文件末尾 128 字节的 TAG 段）
-//   · FLAC：Vorbis Comment（块类型 4）+ PICTURE（块类型 6）
+//   · FLAC：Vorbis Comment（块类型 4，含 LYRICS / UNSYNCEDLYRICS）+ PICTURE（块类型 6）
 //
 // 解析细节对齐 android/.../util/AudioTagReader.kt：
 //   同步安全整数（syncsafe）、UTF-8 / UTF-16(BOM) / Latin1 解码、
@@ -29,6 +29,8 @@ export type ParsedAudioTags = {
   cover?: Uint8Array;
   /** 封面 MIME（按图片字节头嗅探，比标签里写的更可靠） */
   coverMime?: string;
+  /** 内嵌歌词文本（ID3v2 的 USLT / ULT，或 FLAC 的 LYRICS / UNSYNCEDLYRICS） */
+  lyrics?: string;
 };
 
 // ============================================================
@@ -232,6 +234,7 @@ function mergeTags(target: ParsedAudioTags, src: ParsedAudioTags): void {
   if (target.genre === undefined && src.genre !== undefined) target.genre = src.genre;
   if (target.year === undefined && src.year !== undefined) target.year = src.year;
   if (target.track === undefined && src.track !== undefined) target.track = src.track;
+  if (target.lyrics === undefined && src.lyrics !== undefined) target.lyrics = src.lyrics;
   if (target.cover === undefined && src.cover !== undefined) {
     target.cover = src.cover;
     target.coverMime = src.coverMime;
@@ -360,9 +363,29 @@ function handleFrame(b: Uint8Array, id: string, start: number, end: number, tags
     case 'PIC':
       if (tags.cover === undefined) parsePic(b, start, end, tags);
       break;
+    case 'USLT': // v2.3 / v2.4 歌词
+    case 'ULT': // v2.2 歌词
+      if (tags.lyrics === undefined) tags.lyrics = parseUslt(b, start, end);
+      break;
     default:
       break;
   }
+}
+
+/**
+ * USLT / ULT（歌词）：编码(1) 语言(3) 内容描述(以 \0 结尾) 歌词正文
+ * 歌词正文保留换行（LRC 多行），只清掉首尾空白与控制字符。
+ */
+function parseUslt(b: Uint8Array, start: number, end: number): string | undefined {
+  if (end - start < 5) return undefined;
+  const enc = b[start];
+  const contentStart = skipTerminated(b, start + 4, end, enc); // 跳过 语言(3) + 内容描述
+  if (contentStart >= end) return undefined;
+  const text = decodeText(b, contentStart, end, enc)
+    .replace(/^\uFEFF/, '')
+    .replace(/\u0000+$/g, '')
+    .replace(/^[\s\u0000]+|[\s\u0000]+$/g, '');
+  return text ? text : undefined;
 }
 
 /** APIC（v2.3/v2.4）：编码(1) MIME\0 图片类型(1) 描述\0 数据 */
@@ -502,6 +525,12 @@ function parseVorbisComment(b: Uint8Array, start: number, end: number, tags: Par
       case 'TRACKNUMBER':
       case 'TRACK':
         if (tags.track === undefined) tags.track = value;
+        break;
+      // FLAC 内嵌歌词（Vorbis comment 里的多行值）
+      case 'LYRICS':
+      case 'UNSYNCEDLYRICS':
+      case 'UNSYNCED LYRICS':
+        if (tags.lyrics === undefined) tags.lyrics = value;
         break;
       default:
         break;
