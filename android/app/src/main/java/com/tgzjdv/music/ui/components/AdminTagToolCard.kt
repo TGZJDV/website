@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -304,13 +305,55 @@ private fun LocalTagSection(
                 )
             }
 
+            // 应用前效果预览：封面左右对比 + 字段前后对照（随勾选实时更新）
+            val previewFields = listOf(
+                TagPreviewField("标题", res.current.title, parsed.title?.trim(), FIELD_TITLE in picked),
+                TagPreviewField("歌手", res.current.artist, parsed.artist?.trim(), FIELD_ARTIST in picked),
+                TagPreviewField("流派", res.current.genre, parsed.genre?.trim(), FIELD_GENRE in picked),
+            )
+            val coverChange = FIELD_COVER in picked && !parsed.coverKey.isNullOrBlank()
+            val changeCount = previewFields.count { it.countsAsChange() } + if (coverChange) 1 else 0
+
             Spacer(Modifier.height(12.dp))
+            TagEffectPreview(
+                currentCoverUrl = ApiClient.coverUrl(currentSong),
+                nextCoverUrl = parsed.coverUrl,
+                coverApplied = coverChange,
+                coverUnchanged = parsed.coverKey != null && parsed.coverKey == currentSong.coverKey,
+                fields = previewFields,
+            )
+
+            Spacer(Modifier.height(10.dp))
             Button(
                 onClick = { apply() },
-                enabled = picked.isNotEmpty() && !applying,
+                enabled = changeCount > 0 && !applying,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(containerColor = AppPrimary),
-            ) { Text(if (applying) "应用中…" else "应用选中字段") }
+            ) {
+                if (applying) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    when {
+                        applying -> "应用中…"
+                        changeCount > 0 -> "应用 $changeCount 项修改"
+                        else -> "应用选中字段"
+                    },
+                )
+            }
+            if (changeCount == 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (picked.isEmpty()) "请先勾选要修改的字段" else "勾选的字段没有实际变化",
+                    color = AppMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
         }
     }
 }
@@ -471,13 +514,53 @@ private fun OnlineTagSection(
             enabled = !applying,
             onCheckedChange = { pickCover = it },
         )
+
+        // 应用前效果预览：与本地 Tab 共用同一个组件，只是数据源换成候选
+        val previewFields = listOf(
+            TagPreviewField("标题", currentSong.title, selectedCandidate.title, pickTitle),
+            TagPreviewField("歌手", currentSong.artist, selectedCandidate.artist, pickArtist),
+        )
+        val changeCount = previewFields.count { it.countsAsChange() } + if (pickCover) 1 else 0
+
+        Spacer(Modifier.height(12.dp))
+        TagEffectPreview(
+            currentCoverUrl = ApiClient.coverUrl(currentSong),
+            nextCoverUrl = selectedCandidate.coverUrl,
+            coverApplied = pickCover,
+            fields = previewFields,
+        )
+
         Spacer(Modifier.height(10.dp))
         Button(
             onClick = { applySelected() },
-            enabled = !applying && (pickTitle || pickArtist || pickCover),
+            enabled = changeCount > 0 && !applying,
             shape = RoundedCornerShape(50),
             colors = ButtonDefaults.buttonColors(containerColor = AppPrimary),
-        ) { Text(if (applying) "应用中…" else "应用网易云标签") }
+        ) {
+            if (applying) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                when {
+                    applying -> "应用中…"
+                    changeCount > 0 -> "应用 $changeCount 项修改"
+                    else -> "应用网易云标签"
+                },
+            )
+        }
+        if (changeCount == 0) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (!pickTitle && !pickArtist && !pickCover) "请先勾选要修改的字段" else "勾选的字段没有实际变化",
+                color = AppMuted,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
     }
 }
 
