@@ -1,0 +1,388 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Pages/AdminTagsPage.xaml 歌曲标签工具（仅管理员）
+    ============================================================================
+    左侧：管理端歌曲列表（分页 + 关键词搜索）
+    右侧：标签工具
+      * 本地文件解析：POST /admin/songs/:id/fetch-tags → 勾选字段 → PATCH .../tags
+      * 网易云搜索：  POST /admin/songs/:id/fetch-online-tags → 选候选 → POST .../apply-online-tags
+      * 应用前预览：封面左右对比（当前 / 应用后）+ 字段前后对照表
+    接口契约见 docs/client-contracts.md 第 3 节。
+-->
+<local:PageBase
+    x:Class="FamousMusic.Desktop.Pages.AdminTagsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:local="using:FamousMusic.Desktop.Pages"
+    mc:Ignorable="d">
+
+    <local:PageBase.Resources>
+
+        <Style x:Key="ModeButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource AppSurface3Brush}" />
+            <Setter Property="Foreground" Value="{StaticResource AppTextBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="13,6" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+
+        <Style x:Key="SmallPillButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource AppSurface3Brush}" />
+            <Setter Property="Foreground" Value="{StaticResource AppTextBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+
+        <!-- 管理端歌曲行 -->
+        <DataTemplate x:Key="AdminSongRowTemplate">
+            <Grid ColumnSpacing="8" Padding="2,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Spacing="1">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource ItemTitleTextStyle}"
+                               FontSize="12.5" MaxLines="1" />
+                    <TextBlock Text="{Binding Artist}" Style="{StaticResource ItemSubtitleTextStyle}"
+                               MaxLines="1" />
+                </StackPanel>
+
+                <TextBlock Grid.Column="1" Text="{Binding Genre}" FontSize="10.5"
+                           Foreground="{StaticResource AppMutedBrush}"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- 网易云候选行 -->
+        <DataTemplate x:Key="OnlineCandidateTemplate">
+            <Grid ColumnSpacing="10" Padding="2,5">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Grid Grid.Column="0" Width="42" Height="42">
+                    <Border CornerRadius="6" Background="{StaticResource CoverFallbackBrush}">
+                        <FontIcon Glyph="&#xE8D6;" FontSize="14"
+                                  Foreground="{StaticResource AppIconOverlayBrush}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <Border CornerRadius="6" Background="{Binding CoverBrush}" />
+                </Grid>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource ItemTitleTextStyle}"
+                               FontSize="12.5" MaxLines="1" />
+                    <TextBlock Text="{Binding Subtitle}" Style="{StaticResource ItemSubtitleTextStyle}"
+                               MaxLines="1" />
+                </StackPanel>
+
+                <TextBlock Grid.Column="2" Text="{Binding DurationText}" FontSize="11"
+                           Foreground="{StaticResource AppMutedBrush}" VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+
+    </local:PageBase.Resources>
+
+    <Grid Padding="24,16,24,12" RowSpacing="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题 -->
+        <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock Text="歌曲标签（管理员）" Style="{StaticResource PageTitleTextStyle}" />
+                <TextBlock Text="本地文件解析 / 网易云搜索 · 应用前先看效果"
+                           Style="{StaticResource PageSubtitleTextStyle}" />
+            </StackPanel>
+
+            <Button x:Name="RefreshButton" Grid.Column="1"
+                    Style="{StaticResource PillButtonStyle}"
+                    VerticalAlignment="Center"
+                    Click="RefreshButton_Click"
+                    ToolTipService.ToolTip="重新拉取歌曲列表">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE72C;" FontSize="12"
+                              Foreground="{StaticResource AppTextBrush}" />
+                    <TextBlock Text="刷新列表" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{StaticResource AppTextBrush}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <InfoBar x:Name="Info" Grid.Row="1" IsOpen="False" IsClosable="True" />
+
+        <Grid Grid.Row="2" ColumnSpacing="18">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="340" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- ==================== 左：歌曲列表 ==================== -->
+            <Grid Grid.Column="0" RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBox x:Name="SearchBox" Grid.Column="0"
+                             PlaceholderText="搜歌名 / 歌手"
+                             Height="36" FontSize="13"
+                             VerticalContentAlignment="Center"
+                             KeyDown="SearchBox_KeyDown" />
+
+                    <Button Grid.Column="1" Content="搜索"
+                            Style="{StaticResource SmallPillButtonStyle}"
+                            Height="36" Click="SearchButton_Click" />
+                </Grid>
+
+                <TextBlock x:Name="SongListStatus" Grid.Row="1"
+                           Style="{StaticResource StatusTextStyle}" />
+
+                <ListView x:Name="SongList" Grid.Row="2"
+                          ItemTemplate="{StaticResource AdminSongRowTemplate}"
+                          ItemContainerStyle="{StaticResource SongListViewItemStyle}"
+                          SelectionMode="Single"
+                          SelectionChanged="SongList_SelectionChanged"
+                          Padding="0" Background="Transparent" />
+
+                <Grid Grid.Row="3" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button x:Name="PrevPageButton" Grid.Column="0" Content="上一页"
+                            Style="{StaticResource SmallPillButtonStyle}"
+                            Click="PrevPageButton_Click" />
+                    <TextBlock x:Name="PageText" Grid.Column="1" Text=""
+                               FontSize="11.5" Foreground="{StaticResource AppMutedBrush}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Button x:Name="NextPageButton" Grid.Column="2" Content="下一页"
+                            Style="{StaticResource SmallPillButtonStyle}"
+                            Click="NextPageButton_Click" />
+                </Grid>
+            </Grid>
+
+            <!-- ==================== 右：编辑区 ==================== -->
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="12" Padding="0,0,6,16">
+
+                    <TextBlock x:Name="EmptyHint"
+                               Text="在左侧选择一首歌曲开始编辑标签"
+                               FontSize="13" Foreground="{StaticResource AppMutedBrush}"
+                               Margin="0,40,0,0" HorizontalAlignment="Center" />
+
+                    <StackPanel x:Name="EditorPanel" Spacing="12" Visibility="Collapsed">
+
+                        <!-- 选中歌曲 -->
+                        <Border Style="{StaticResource PanelCardBorderStyle}" Padding="12">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Grid Grid.Column="0" Width="64" Height="64">
+                                    <Border CornerRadius="10" Background="{StaticResource CoverFallbackBrush}">
+                                        <FontIcon Glyph="&#xE8D6;" FontSize="22"
+                                                  Foreground="{StaticResource AppIconOverlayBrush}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <Border x:Name="SelectedCoverBorder" CornerRadius="10"
+                                            Background="Transparent" />
+                                </Grid>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Name="SelectedTitle" Style="{StaticResource SectionTitleTextStyle}"
+                                               FontSize="16" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="SelectedMeta" FontSize="12"
+                                               Foreground="{StaticResource AppMutedBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="SelectedKeys" FontSize="10.5"
+                                               Foreground="{StaticResource AppMutedBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- 模式切换 -->
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="LocalModeButton" Style="{StaticResource ModeButtonStyle}"
+                                    Content="本地文件解析" Click="LocalModeButton_Click" />
+                            <Button x:Name="OnlineModeButton" Style="{StaticResource ModeButtonStyle}"
+                                    Content="网易云搜索" Click="OnlineModeButton_Click" />
+                        </StackPanel>
+
+                        <!-- 本地解析 -->
+                        <Border x:Name="LocalSection" Style="{StaticResource PanelCardBorderStyle}" Padding="14">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="解析音频文件内嵌标签（ID3v2.3/2.4、ID3v1、FLAC VorbisComment）"
+                                           FontSize="12" Foreground="{StaticResource AppMutedBrush}"
+                                           TextWrapping="Wrap" />
+                                <Button x:Name="FetchLocalButton"
+                                        Style="{StaticResource PillPrimaryButtonStyle}"
+                                        HorizontalAlignment="Left"
+                                        Click="FetchLocalButton_Click"
+                                        ToolTipService.ToolTip="服务端取音频前 512KB 解析标签">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE8B7;" FontSize="12" Foreground="White" />
+                                        <TextBlock Text="读取服务端标签" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="White" />
+                                    </StackPanel>
+                                </Button>
+                                <TextBlock x:Name="ParsedInfoText" Text="" FontSize="12"
+                                           Foreground="{StaticResource AppMutedBrush}"
+                                           TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 网易云搜索 -->
+                        <Border x:Name="OnlineSection" Style="{StaticResource PanelCardBorderStyle}"
+                                Padding="14" Visibility="Collapsed">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="在网易云搜索候选标签（关键词默认为 歌名 + 歌手）"
+                                           FontSize="12" Foreground="{StaticResource AppMutedBrush}"
+                                           TextWrapping="Wrap" />
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBox x:Name="OnlineKeywordBox" Grid.Column="0"
+                                             PlaceholderText="搜索关键词"
+                                             Height="34" FontSize="13"
+                                             VerticalContentAlignment="Center"
+                                             KeyDown="OnlineKeywordBox_KeyDown" />
+
+                                    <Button x:Name="FetchOnlineButton" Grid.Column="1"
+                                            Content="搜索网易云"
+                                            Style="{StaticResource PillPrimaryButtonStyle}"
+                                            Height="34" Click="FetchOnlineButton_Click" />
+                                </Grid>
+
+                                <TextBlock x:Name="OnlineStatusText" Text="" FontSize="11.5"
+                                           Foreground="{StaticResource AppMutedBrush}"
+                                           TextWrapping="Wrap" />
+
+                                <ListView x:Name="OnlineList" MaxHeight="230"
+                                          ItemTemplate="{StaticResource OnlineCandidateTemplate}"
+                                          ItemContainerStyle="{StaticResource SongListViewItemStyle}"
+                                          SelectionMode="Single"
+                                          SelectionChanged="OnlineList_SelectionChanged"
+                                          Padding="0" Background="Transparent" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 字段勾选 -->
+                        <StackPanel x:Name="ChecksPanel" Orientation="Horizontal" Spacing="16"
+                                    Visibility="Collapsed">
+                            <CheckBox x:Name="TitleCheck" Content="标题" FontSize="12.5"
+                                      Checked="FieldCheck_Changed" Unchecked="FieldCheck_Changed" />
+                            <CheckBox x:Name="ArtistCheck" Content="歌手" FontSize="12.5"
+                                      Checked="FieldCheck_Changed" Unchecked="FieldCheck_Changed" />
+                            <CheckBox x:Name="GenreCheck" Content="流派" FontSize="12.5"
+                                      Checked="FieldCheck_Changed" Unchecked="FieldCheck_Changed" />
+                            <CheckBox x:Name="CoverCheck" Content="封面" FontSize="12.5"
+                                      Checked="FieldCheck_Changed" Unchecked="FieldCheck_Changed" />
+                        </StackPanel>
+
+                        <!-- 应用前预览 -->
+                        <Border x:Name="PreviewCard" Style="{StaticResource PanelCardBorderStyle}"
+                                Padding="14" Visibility="Collapsed">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="应用前效果预览" Style="{StaticResource SectionTitleTextStyle}"
+                                           FontSize="14" />
+
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Spacing="6">
+                                        <TextBlock Text="当前封面" FontSize="11.5"
+                                                   Foreground="{StaticResource AppMutedBrush}" />
+                                        <Grid Width="104" Height="104" HorizontalAlignment="Left">
+                                            <Border CornerRadius="12" Background="{StaticResource CoverFallbackBrush}">
+                                                <FontIcon Glyph="&#xE8D6;" FontSize="30"
+                                                          Foreground="{StaticResource AppIconOverlayBrush}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <Border x:Name="CurrentCoverBorder" CornerRadius="12"
+                                                    Background="Transparent" />
+                                        </Grid>
+                                    </StackPanel>
+
+                                    <FontIcon Grid.Column="1" Glyph="&#xE72A;" FontSize="16"
+                                              Foreground="{StaticResource AppMutedBrush}"
+                                              VerticalAlignment="Center" />
+
+                                    <StackPanel Grid.Column="2" Spacing="6">
+                                        <TextBlock Text="应用后" FontSize="11.5"
+                                                   Foreground="{StaticResource AppMutedBrush}" />
+                                        <Grid Width="104" Height="104" HorizontalAlignment="Left">
+                                            <Border CornerRadius="12" Background="{StaticResource CoverFallbackBrush}">
+                                                <FontIcon Glyph="&#xE8D6;" FontSize="30"
+                                                          Foreground="{StaticResource AppIconOverlayBrush}"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <Border x:Name="NewCoverBorder" CornerRadius="12"
+                                                    Background="Transparent" />
+                                            <Border x:Name="NewCoverOverlay" CornerRadius="12"
+                                                    Background="#D9121212">
+                                                <TextBlock x:Name="NewCoverHint" Text="不修改"
+                                                           FontSize="12"
+                                                           Foreground="{StaticResource AppMutedBrush}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel x:Name="PreviewFieldsPanel" Spacing="6" />
+
+                                <Button x:Name="ApplyButton"
+                                        Style="{StaticResource PillPrimaryButtonStyle}"
+                                        HorizontalAlignment="Left"
+                                        Content="应用修改"
+                                        Click="ApplyButton_Click" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</local:PageBase>

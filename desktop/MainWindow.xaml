@@ -31,6 +31,10 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!-- 顶部氛围光（主色极淡渐变，纯色背景也有纵深；不参与命中测试） -->
+        <Border Grid.RowSpan="2" IsHitTestVisible="False"
+                Background="{StaticResource AppAmbientBrush}" />
+
         <!-- ==================== 主体：NavigationView ==================== -->
         <NavigationView
             x:Name="NavView"
@@ -42,7 +46,17 @@
             IsPaneToggleButtonVisible="True"
             AlwaysShowHeader="False"
             SelectionChanged="NavView_SelectionChanged"
-            Background="{StaticResource AppSurfaceBrush}">
+            Background="Transparent">
+
+            <!-- 导航选中态：主色淡底 + 主色前景（覆盖 WinUI 主题资源键） -->
+            <NavigationView.Resources>
+                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#330EA5E9" />
+                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#4D0EA5E9" />
+                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#660EA5E9" />
+                <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#FF0EA5E9" />
+                <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="#FF38BDF8" />
+                <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPressed" Color="#FF7DD3FC" />
+            </NavigationView.Resources>
 
             <!-- 导航栏顶部：应用标识 -->
             <NavigationView.PaneHeader>
@@ -84,6 +98,24 @@
                         <FontIcon Glyph="&#xE77B;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="NavNowPlaying" Tag="nowplaying" Content="正在播放">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8D6;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <!-- 管理员入口：非管理员由 code-behind 设成 Collapsed -->
+                <NavigationViewItem x:Name="NavAdminTags" Tag="admintags" Content="标签工具"
+                                    Visibility="Collapsed">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8EC;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavAdminImport" Tag="adminimport" Content="导入歌曲"
+                                    Visibility="Collapsed">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE896;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
             </NavigationView.MenuItems>
 
             <!-- 导航栏底部：登录状态卡片 -->
@@ -95,8 +127,10 @@
                     </Grid.RowDefinitions>
 
                     <Border Grid.Row="0"
-                            Padding="12" CornerRadius="10"
-                            Background="{StaticResource AppSurface3Brush}">
+                            Padding="12" CornerRadius="12"
+                            Background="{StaticResource AppGlassBrush}"
+                            BorderBrush="{StaticResource AppHairlineBrush}"
+                            BorderThickness="1">
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="NavUserName" Text="未登录"
                                        FontSize="13" FontWeight="SemiBold"
@@ -124,11 +158,13 @@
             <Frame x:Name="ContentFrame" IsNavigationStackEnabled="False" Background="Transparent" />
         </NavigationView>
 
-        <!-- ==================== 底部播放条 ==================== -->
+        <!-- ==================== 底部播放条（毛玻璃 + 悬浮圆角） ==================== -->
         <Border Grid.Row="1"
-                Background="{StaticResource AppPlayerBarBrush}"
-                BorderBrush="{StaticResource AppHairlineBrush}"
-                BorderThickness="0,1,0,0"
+                Background="{StaticResource AppPlayerBarAcrylicBrush}"
+                BorderBrush="{StaticResource AppGlassHairlineBrush}"
+                BorderThickness="1"
+                CornerRadius="18"
+                Margin="10,0,10,10"
                 Padding="16,10,16,12">
             <Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
@@ -137,36 +173,44 @@
                     <ColumnDefinition Width="190" />
                 </Grid.ColumnDefinitions>
 
-                <!-- 左：当前曲目 -->
-                <Grid Grid.Column="0" ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
+                <!-- 左：当前曲目（点击打开播放页，看歌词 / 睡眠定时） -->
+                <Button Grid.Column="0"
+                        Background="Transparent" BorderThickness="0"
+                        Padding="6,4" CornerRadius="10"
+                        HorizontalContentAlignment="Left"
+                        VerticalContentAlignment="Center"
+                        Click="OpenNowPlayingButton_Click"
+                        ToolTipService.ToolTip="打开播放页（歌词 / 睡眠定时）">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
 
-                    <Grid Grid.Column="0" Width="48" Height="48">
-                        <Border x:Name="BarCover"
-                                CornerRadius="8"
-                                Background="{StaticResource CoverFallbackBrush}">
-                            <FontIcon Glyph="&#xE8D6;" FontSize="18"
-                                      Foreground="{StaticResource AppMutedBrush}"
-                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <!-- 有封面时由代码设置 Background；无封面时保持透明露出渐变 -->
-                        <Border x:Name="BarCoverImage" CornerRadius="8" Background="Transparent" />
+                        <Grid Grid.Column="0" Width="48" Height="48">
+                            <Border x:Name="BarCover"
+                                    CornerRadius="8"
+                                    Background="{StaticResource CoverFallbackBrush}">
+                                <FontIcon Glyph="&#xE8D6;" FontSize="18"
+                                          Foreground="{StaticResource AppMutedBrush}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <!-- 有封面时由代码设置 Background；无封面时保持透明露出渐变 -->
+                            <Border x:Name="BarCoverImage" CornerRadius="8" Background="Transparent" />
+                        </Grid>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                            <TextBlock x:Name="BarTitle" Text="未在播放"
+                                       FontSize="13.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource AppTextBrush}"
+                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <TextBlock x:Name="BarArtist" Text="选择一首歌开始"
+                                       FontSize="12"
+                                       Foreground="{StaticResource AppMutedBrush}"
+                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        </StackPanel>
                     </Grid>
-
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                        <TextBlock x:Name="BarTitle" Text="未在播放"
-                                   FontSize="13.5" FontWeight="SemiBold"
-                                   Foreground="{StaticResource AppTextBrush}"
-                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                        <TextBlock x:Name="BarArtist" Text="选择一首歌开始"
-                                   FontSize="12"
-                                   Foreground="{StaticResource AppMutedBrush}"
-                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                    </StackPanel>
-                </Grid>
+                </Button>
 
                 <!-- 中：控制按钮 + 进度 -->
                 <Grid Grid.Column="1" RowSpacing="1">

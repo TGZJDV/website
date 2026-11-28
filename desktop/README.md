@@ -126,10 +126,47 @@ desktop/
   `GET /songs/{id}/stream` 是 307 跳转到 OSS 预签名地址，MediaPlayer 会自动跟随
 
 ### 界面
-- 左侧导航：发现 / 搜索 / 分类 / 歌单 / 我的，选中项主色高亮
-- 底部播放条常驻，左下角显示当前登录用户
-- 深色主题（`RequestedTheme="Dark"`），Mica(BaseAlt) 背景，不支持时回退 Acrylic
+- 左侧导航：发现 / 正在播放 / 搜索 / 分类 / 歌单 / 我的，选中项主色高亮（管理员额外显示 标签工具 / 导入歌曲）
+- 底部播放条常驻（毛玻璃 + 悬浮圆角），左侧曲目区可点开播放页
+- 深色主题（`RequestedTheme="Dark"`），Mica(BaseAlt) 背景，不支持时回退 Acrylic；
+  内容区叠了一层主色极淡的氛围渐变，卡片统一玻璃底 + 细描边
 - 中文界面，错误统一用 InfoBar 展示后端返回的 `{error}` 文案
+
+---
+
+## 2026-11 新增能力（歌词体系 / 管理员工具 / 视觉）
+
+### 正在播放页（`Pages/NowPlayingPage`）
+- 大封面 + 播放控制 + 进度 + 循环三态 + 工具区
+- **歌词**：`Controls/LyricsView` 渲染，同屏多行（当前行放大高亮、上下行半透明）、长行两行内换行、
+  当前行自动居中滚动，手动滚动 4 秒后恢复跟随
+- **逐字歌词**：按 `docs/client-contracts.md` 1.1 解析 Enhanced LRC（行 `[mm:ss.xx]` + 字 `<mm:ss.xx>`），
+  已唱片段主色、当前片段加粗；无字标签回退逐行；字标签解析失败整行退化逐行
+- **歌词来源切换**：`GET /songs/:id/lyric-candidates` → 来源徽章 + 逐字/逐行 + 专辑 + 行数，
+  点一条立即预览（横幅「预览中」+「返回当前歌词」）；**管理员**可「保存到服务器」
+  （`POST /admin/songs/:id/lyric`）。旧后端没有 `candidates[].type` 时按文本含 `<数字:数字` 兜底判断
+- **睡眠定时器**（`Services/SleepTimerService`）：15/30/45/60/90 分钟 + 播完当前曲目停止，
+  生效时显示「⏳ 还剩 mm:ss」可取消；到点只 `Pause()`，不清播放队列
+
+### 歌曲标签工具（管理员，`Pages/AdminTagsPage`）
+- 管理端歌曲列表（`GET /admin/songs`，分页 + 关键词）
+- 本地文件解析：`POST /admin/songs/:id/fetch-tags` → 勾选标题/歌手/流派/封面 → `PATCH .../tags`
+- 网易云：`POST /admin/songs/:id/fetch-online-tags` → 单选候选 → `POST .../apply-online-tags`
+- **应用前效果预览**：封面左右对比 + 字段前后对照表，勾选变化实时刷新，按钮带改动项数
+
+### 联网导入歌曲（管理员，`Pages/ImportSongPage`）
+- 搜索 → 预览（音源三态 `ok/unavailable/error`，error 带重试）→ 试听（独立 `MediaPlayer`，最多 30 秒）
+- 保存改客户端直传：`prepare` → 流式下载（进度/可取消）→ 预签名 PUT 直传 OSS（进度）→ `commit`；
+  `prepare` 不存在（404）自动回退旧 `save`；临时文件始终清理
+
+### 打包（`publish.ps1`，不部署）
+```powershell
+cd G:\website\desktop
+.\publish.ps1                 # dotnet publish + 自动分卷到 frontend/public/downloads
+.\publish.ps1 -MaxVolumeMB 20 # 单卷更小（默认 24MiB，留给 Cloudflare Pages 25MiB 限制）
+```
+self-contained 发布压缩后约 60~70MB，按文件切分成多卷 `FamousMusic-<版本>-win-x64-partN.zip`，
+脚本会打印每卷体积与 SHA256，并给出下载页 `file` / `extraFiles` 配置清单。
 
 ---
 
@@ -137,10 +174,12 @@ desktop/
 
 | 功能 | 状态 | 说明 |
 |---|---|---|
-| 歌词显示 | 未做 | `GET /songs/{id}/lyrics` 的 LRC 文本 API 已在 `ApiClient/LyricsAsync` 里，但没有歌词面板 UI |
-| 动画封面 / 逐字歌词 | 未做 | — |
-| 液态玻璃质感 | 未做 | WinUI 无对应库，用 Mica / Acrylic 代替 |
-| 歌曲上传 | 未做 | 需要 `POST /songs/presign` + OSS 直传 + `/songs/complete`，Android 端 UploadScreen 有完整实现可参考 |
+| 歌词显示 / 逐字 / 来源切换 / 管理员保存 | 已实现 | 见上「正在播放页」 |
+| 睡眠定时器 | 已实现 | 见上 |
+| 标签工具 / 联网导入 | 已实现 | 仅管理员可见（导航项按 `is_admin` 显隐） |
+| 动画封面 | 未做 | 手机端有旋转/呼吸效果，桌面端暂用静态封面 |
+| 液态玻璃质感 | 部分实现 | WinUI 无对应库，用 Mica / Acrylic + 自绘玻璃底代替 |
+| 歌曲上传 | 未做 | `Services/UploadService.cs` 已封装完整链路（presign → OSS → complete），缺 UI |
 | 注册 / 找回密码 | 未做 | 需邮箱验证码流程（`/auth/send-code`、`/auth/register`、`/auth/reset-password`） |
 | 歌曲详情页 / 评论 | 未做 | `/songs/{id}`、`/comments/song/{id}` 可用 |
 | 收藏开关按钮 | 未做 | 能看收藏列表，但列表/播放条上没有「加心」按钮（`POST/DELETE /songs/{id}/favorite` 已在 `ApiClient` 里） |

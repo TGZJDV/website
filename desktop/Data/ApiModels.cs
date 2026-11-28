@@ -114,3 +114,49 @@ public sealed class AddSongRequest
 {
     [JsonPropertyName("songId")] public int SongId { get; set; }
 }
+
+// ---------- 歌词候选（GET /songs/:id/lyric-candidates，登录用户可用） ----------
+// 契约见 docs/client-contracts.md 1.2：字段名 camelCase。
+
+public sealed class LyricCurrentDto
+{
+    /// <summary>当前使用中的 OSS key（可能为 null）</summary>
+    [JsonPropertyName("lyricsKey")] public string? LyricsKey { get; set; }
+    /// <summary>当前使用中的 LRC 原文（可能为 null）</summary>
+    [JsonPropertyName("lrc")] public string? Lrc { get; set; }
+}
+
+public sealed class LyricCandidateDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    /// <summary>stored | embedded | netease | netease-translation</summary>
+    [JsonPropertyName("source")] public string Source { get; set; } = "";
+    /// <summary>word | line（旧后端可能没有该字段 → 客户端按文本兜底判定）</summary>
+    [JsonPropertyName("type")] public string? Type { get; set; }
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+    [JsonPropertyName("subtitle")] public string? Subtitle { get; set; }
+    [JsonPropertyName("lrc")] public string Lrc { get; set; } = "";
+    [JsonPropertyName("synced")] public bool Synced { get; set; }
+}
+
+public sealed class LyricCandidatesResponse
+{
+    [JsonPropertyName("success")] public bool Success { get; set; }
+    [JsonPropertyName("current")] public LyricCurrentDto? Current { get; set; }
+    [JsonPropertyName("candidates")] public List<LyricCandidateDto> Candidates { get; set; } = new();
+}
+
+// ---------- 管理员保存歌词（POST /admin/songs/:id/lyric） ----------
+
+public sealed class SaveLyricRequest
+{
+    [JsonPropertyName("lrc")] public string Lrc { get; set; } = "";
+}
+
+/// <summary>管理员改歌接口的统一响应（PATCH tags / apply-online-tags / lyric 都返回 {success, song}）</summary>
+public sealed class AdminSongResponse
+{
+    [JsonPropertyName("success")] public bool Success { get; set; }
+    [JsonPropertyName("song")] public Song? Song { get; set; }
+}
+

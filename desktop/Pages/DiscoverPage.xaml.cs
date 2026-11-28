@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using FamousMusic.Desktop.Models;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media.Animation;
 
 namespace FamousMusic.Desktop.Pages;
 
@@ -13,11 +14,13 @@ public sealed partial class DiscoverPage : PageBase
     private readonly ObservableCollection<SongCardVm> _cards = new();
     private readonly List<SongItem> _items = new();
     private bool _loaded;
+    private Storyboard? _skeletonPulse;
 
     public DiscoverPage()
     {
         InitializeComponent();
         SongsGrid.ItemsSource = _cards;
+        Skeleton.FillSongGrid(SkeletonPanel);
     }
 
     public override async void OnNavigatedTo()
@@ -37,7 +40,12 @@ public sealed partial class DiscoverPage : PageBase
 
         Info.IsOpen = false;
         StatusText.Text = "正在加载曲库…";
-        LoadingPanel.Visibility = Visibility.Visible;
+        LoadingPanel.Visibility = Visibility.Collapsed;
+
+        // 骨架屏：列表内容出来之前先给结构感，避免大白屏
+        SkeletonPanel.Visibility = Visibility.Visible;
+        _skeletonPulse?.Stop();
+        _skeletonPulse = Skeleton.Pulse(SkeletonPanel);
 
         try
         {
@@ -63,6 +71,9 @@ public sealed partial class DiscoverPage : PageBase
         finally
         {
             LoadingPanel.Visibility = Visibility.Collapsed;
+            SkeletonPanel.Visibility = Visibility.Collapsed;
+            _skeletonPulse?.Stop();
+            _skeletonPulse = null;
         }
     }
 

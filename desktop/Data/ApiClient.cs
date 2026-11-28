@@ -50,8 +50,15 @@ public sealed class ApiClient
 
     public static string StreamUrl(int songId) => $"{Base}/songs/{songId}/stream";
     public static string LyricsUrl(int songId) => $"{Base}/songs/{songId}/lyrics";
+
+    /// <summary>
+    /// 封面地址。带上 cover_key 的缓存戳（与 Android 端 coverUrl 一致）：
+    /// 管理员换封面后 key 变化 → URL 变化 → BitmapImage 不会拿到旧缓存图。
+    /// </summary>
     public static string? CoverUrl(Song song) =>
-        string.IsNullOrWhiteSpace(song.CoverKey) ? null : $"{Base}/songs/{song.Id}/cover";
+        string.IsNullOrWhiteSpace(song.CoverKey)
+            ? null
+            : $"{Base}/songs/{song.Id}/cover?v={Uri.EscapeDataString(song.CoverKey!)}";
     public static string AvatarUrl(User user) =>
         $"{Base}/users/{user.Id}/avatar?v={Uri.EscapeDataString(user.AvatarKey ?? "default")}";
 
@@ -217,6 +224,75 @@ public sealed class ApiClient
     public Task<SongDetailResponse> SongDetailAsync(int id) => GetAsync<SongDetailResponse>($"/songs/{id}");
 
     public async Task<string> LyricsAsync(int songId) => await SendAsync(HttpMethod.Get, $"/songs/{songId}/lyrics");
+
+    /// <summary>
+    /// 歌词候选（内嵌 / 网易云 / 网易云·翻译 / 当前使用的）。登录用户即可调用。
+    /// 契约见 docs/client-contracts.md 1.2：candidates[].type = word | line。
+    /// </summary>
+    public Task<LyricCandidatesResponse> LyricCandidatesAsync(int songId) =>
+        GetAsync<LyricCandidatesResponse>($"/songs/{songId}/lyric-candidates");
+
+    /// <summary>管理员把选中的歌词原文保存到服务器（POST /admin/songs/:id/lyric，body {lrc}）</summary>
+    public Task<AdminSongResponse> AdminSaveLyricAsync(int songId, string lrc) =>
+        SendJsonAsync<SaveLyricRequest, AdminSongResponse>(HttpMethod.Post, $"/admin/songs/{songId}/lyric",
+            new SaveLyricRequest { Lrc = lrc });
+
+    // ---------- 管理员：歌曲标签 ----------
+
+    /// <summary>管理端歌曲列表（分页 / 关键词），响应形状与 /songs 相同（snake_case 列名）</summary>
+    public Task<SongListResponse> AdminSongsAsync(string? q = null, int page = 1, int limit = 20)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(q)) parts.Add("q=" + Enc(q));
+        parts.Add("page=" + page);
+        parts.Add("limit=" + limit);
+        return GetAsync<SongListResponse>("/admin/songs?" + string.Join("&", parts));
+    }
+
+    /// <summary>读取服务端标签：解析音频文件头部 ID3/FLAC（管理员）</summary>
+    public Task<FetchTagsResponse> AdminFetchTagsAsync(int songId) =>
+        SendJsonAsync<object, FetchTagsResponse>(HttpMethod.Post, $"/admin/songs/{songId}/fetch-tags", new { });
+
+    /// <summary>应用勾选的标签字段（只发送出现的字段）</summary>
+    public Task<AdminSongResponse> AdminPatchTagsAsync(int songId, PatchSongTagsRequest req) =>
+        SendJsonAsync<PatchSongTagsRequest, AdminSongResponse>(HttpMethod.Patch, $"/admin/songs/{songId}/tags", req);
+
+    /// <summary>联网（网易云）搜索标签候选</summary>
+    public Task<FetchOnlineTagsResponse> AdminFetchOnlineTagsAsync(int songId, string? keyword) =>
+        SendJsonAsync<FetchOnlineTagsRequest, FetchOnlineTagsResponse>(HttpMethod.Post,
+            $"/admin/songs/{songId}/fetch-online-tags",
+            new FetchOnlineTagsRequest { Source = "netease", Keyword = keyword });
+
+    /// <summary>应用网易云标签（标题 / 歌手 / 封面）</summary>
+    public Task<ApplyOnlineTagsResponse> AdminApplyOnlineTagsAsync(int songId, ApplyOnlineTagsRequest req) =>
+        SendJsonAsync<ApplyOnlineTagsRequest, ApplyOnlineTagsResponse>(HttpMethod.Post,
+            $"/admin/songs/{songId}/apply-online-tags", req);
+
+    // ---------- 管理员：联网导入歌曲 ----------
+
+    public Task<ImportSearchResponse> AdminImportSearchAsync(string q, string source = "netease", int page = 1) =>
+        GetAsync<ImportSearchResponse>($"/admin/import/search?q={Enc(q)}&source={Enc(source)}&page={page}");
+
+    public Task<ImportPreviewResponse> AdminImportPreviewAsync(string source, long sourceId) =>
+        SendJsonAsync<ImportPreviewRequest, ImportPreviewResponse>(HttpMethod.Post, "/admin/import/preview",
+            new ImportPreviewRequest { Source = source, SourceId = sourceId });
+
+    /// <summary>客户端直传第一步：拿音源直链 + 预签名 PUT + 已转存的封面/歌词 key</summary>
+    public Task<ImportPrepareResponse> AdminImportPrepareAsync(string source, long sourceId) =>
+        SendJsonAsync<ImportPreviewRequest, ImportPrepareResponse>(HttpMethod.Post, "/admin/import/prepare",
+            new ImportPreviewRequest { Source = source, SourceId = sourceId });
+
+    /// <summary>客户端直传第三步：登记入库（服务端会重新取元数据并校验 key 前缀）</summary>
+    public Task<AdminSongResponse> AdminImportCommitAsync(ImportCommitRequest req) =>
+        SendJsonAsync<ImportCommitRequest, AdminSongResponse>(HttpMethod.Post, "/admin/import/commit", req);
+
+    /// <summary>
+    /// 旧版导入（服务端中转下载）。仅当 /import/prepare 不存在（404）时兜底使用；
+    /// 后端要下载 + 转存音频，可能 10~60s，超时长。
+    /// </summary>
+    public Task<AdminSongResponse> AdminImportSaveAsync(string source, long sourceId, bool saveLyric = true) =>
+        SendJsonAsync<ImportSaveRequest, AdminSongResponse>(HttpMethod.Post, "/admin/import/save",
+            new ImportSaveRequest { Source = source, SourceId = sourceId, SaveLyric = saveLyric });
 
     public Task<GenreListResponse> GenresAsync() => GetAsync<GenreListResponse>("/songs/genres");
 

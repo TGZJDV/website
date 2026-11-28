@@ -36,9 +36,11 @@ public sealed class RelayCommand : ICommand
 internal static class CoverBrushes
 {
     /// <summary>歌曲封面（按 decodeWidth 解码，列表用小图、卡片用大图）</summary>
-    public static Brush? ForSong(Song song, int decodeWidth)
+    public static Brush? ForSong(Song song, int decodeWidth) => ForUrl(ApiClient.CoverUrl(song), decodeWidth);
+
+    /// <summary>任意图片 URL → 画笔（null / 非法 URL 返回 null，露出底层渐变占位）</summary>
+    public static Brush? ForUrl(string? url, int decodeWidth)
     {
-        var url = ApiClient.CoverUrl(song);
         if (string.IsNullOrWhiteSpace(url)) return null;
         try
         {
@@ -161,3 +163,126 @@ public sealed class PlaylistRowVm
     public string InfoText => Item.InfoText;
     public ICommand OpenCommand { get; }
 }
+
+/// <summary>
+/// 歌词候选行（播放页「切换歌词来源」列表的 DataType）。
+/// 数据来自 GET /songs/:id/lyric-candidates（docs/client-contracts.md 1.2）。
+/// </summary>
+public sealed class LyricCandidateVm
+{
+    private static readonly Brush PrimaryBrush = ResBrush("AppPrimaryBrush", Microsoft.UI.Colors.DodgerBlue);
+    private static readonly Brush Surface3Brush = ResBrush("AppSurface3Brush", Microsoft.UI.Colors.DimGray);
+    private static readonly Brush TextBrush = ResBrush("AppTextBrush", Microsoft.UI.Colors.WhiteSmoke);
+    private static readonly Brush MutedBrush = ResBrush("AppMutedBrush", Microsoft.UI.Colors.Gray);
+    private static readonly Brush WhiteBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
+
+    private static Brush ResBrush(string key, Windows.UI.Color fallback)
+    {
+        if (Application.Current?.Resources != null
+            && Application.Current.Resources.TryGetValue(key, out var value)
+            && value is Brush brush)
+            return brush;
+        return new SolidColorBrush(fallback);
+    }
+
+    public LyricCandidateVm(LyricCandidateDto dto)
+    {
+        Dto = dto;
+        // 契约 1.2：type = word | line；旧后端没有该字段时按文本里是否含 <数字:数字 兜底判定
+        IsWord = string.Equals(dto.Type, "word", StringComparison.OrdinalIgnoreCase)
+                 || (string.IsNullOrWhiteSpace(dto.Type) && Services.LyricsService.HasWordTags(dto.Lrc));
+        LineCount = Services.LyricsService.CountLines(dto.Lrc);
+    }
+
+    public LyricCandidateDto Dto { get; }
+    public bool IsWord { get; }
+    public int LineCount { get; }
+
+    public string SourceBadge => Dto.Source switch
+    {
+        "stored" => "当前使用",
+        "embedded" => "内嵌",
+        "netease" => "网易云",
+        "netease-translation" => "网易云·翻译",
+        _ => string.IsNullOrWhiteSpace(Dto.Source) ? "未知来源" : Dto.Source,
+    };
+
+    public string TypeBadge => IsWord ? "逐字" : "逐行";
+
+    public Brush SourceBackground => Dto.Source == "stored" ? PrimaryBrush : Surface3Brush;
+    public Brush SourceForeground => Dto.Source == "stored" ? WhiteBrush : TextBrush;
+    public Brush TypeBackground => IsWord ? PrimaryBrush : Surface3Brush;
+    public Brush TypeForeground => IsWord ? WhiteBrush : MutedBrush;
+
+    public string Title => Dto.Title;
+
+    public string Subtitle
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(Dto.Subtitle)) parts.Add(Dto.Subtitle!);
+            parts.Add(Dto.Synced ? "带时间轴" : "纯文本");
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public string LineCountText => LineCount > 0 ? $"{LineCount} 行" : "";
+}
+
+/// <summary>
+/// 网易云候选行（管理员「标签工具 → 网易云搜索」与「联网导入 → 搜索结果」共用）。
+/// 字段来自服务端 NeteaseCandidate：sourceId/title/artist/album/durationMs/coverUrl。
+/// </summary>
+public sealed class NeteaseCandidateVm : ObservableObject
+{
+    private Brush? _coverBrush;
+    private bool _coverResolved;
+    private bool _saved;
+
+    public NeteaseCandidateVm(NeteaseCandidateDto dto, int index)
+    {
+        Dto = dto;
+        Index = index;
+    }
+
+    public NeteaseCandidateDto Dto { get; }
+    public int Index { get; }
+
+    public string IndexText => (Index + 1).ToString();
+    public string Title => string.IsNullOrWhiteSpace(Dto.Title) ? "（无标题）" : Dto.Title;
+    public string Artist => string.IsNullOrWhiteSpace(Dto.Artist) ? "未知歌手" : Dto.Artist;
+    public string AlbumText => string.IsNullOrWhiteSpace(Dto.Album) ? "未知专辑" : Dto.Album!;
+    public string Subtitle => $"{Artist} · {AlbumText}";
+    public string DurationText => Dto.DurationMs is long ms && ms > 0 ? Format.DurationMs(ms) : "—";
+    public string SourceIdText => "网易云 ID " + Dto.SourceId;
+
+    /// <summary>封面（可能为 null → 模板露出渐变占位）</summary>
+    public Brush? CoverBrush
+    {
+        get
+        {
+            if (_coverResolved) return _coverBrush;
+            _coverResolved = true;
+            _coverBrush = CoverBrushes.ForUrl(Dto.CoverUrl, 96);
+            return _coverBrush;
+        }
+    }
+
+    /// <summary>导入成功后标记「已入库」（联网导入页用）</summary>
+    public bool IsSaved
+    {
+        get => _saved;
+        set
+        {
+            if (!SetProperty(ref _saved, value)) return;
+            OnPropertyChanged(nameof(SavedText));
+            OnPropertyChanged(nameof(SavedVisibility));
+        }
+    }
+
+    public string SavedText => IsSaved ? "已入库" : "";
+    public Visibility SavedVisibility => IsSaved ? Visibility.Visible : Visibility.Collapsed;
+}
+
+

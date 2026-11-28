@@ -29,6 +29,29 @@
     <SolidColorBrush x:Key="AppHairlineBrush" Color="#1FFFFFFF" />
     <SolidColorBrush x:Key="AppIconOverlayBrush" Color="#88FFFFFF" />
 
+    <!-- ================= 玻璃质感（阶段 3 视觉升级） ================= -->
+    <!-- 半透明卡片底：叠在 Mica / 渐变背景上，比纯色 #1E1E1E 更有层次 -->
+    <SolidColorBrush x:Key="AppGlassBrush" Color="#D91C1C1C" />
+    <SolidColorBrush x:Key="AppGlassStrongBrush" Color="#F21E1E1E" />
+    <SolidColorBrush x:Key="AppGlassHairlineBrush" Color="#2EFFFFFF" />
+    <SolidColorBrush x:Key="AppPrimarySoftBrush" Color="#330EA5E9" />
+    <SolidColorBrush x:Key="AppAccentSoftBrush" Color="#33E91E63" />
+    <SolidColorBrush x:Key="AppSkeletonBrush" Color="#FF232323" />
+    <SolidColorBrush x:Key="AppSkeletonBarBrush" Color="#FF2E2E2E" />
+
+    <!-- 顶部氛围光：主色极淡的径向渐变，给纯色背景一点纵深 -->
+    <LinearGradientBrush x:Key="AppAmbientBrush" StartPoint="0,0" EndPoint="0.85,0.75">
+        <GradientStop Color="#1F0EA5E9" Offset="0" />
+        <GradientStop Color="#0A0EA5E9" Offset="0.35" />
+        <GradientStop Color="#000EA5E9" Offset="0.72" />
+    </LinearGradientBrush>
+
+    <!-- 播放条毛玻璃（Win10 回退到 FallbackColor 纯色） -->
+    <AcrylicBrush x:Key="AppPlayerBarAcrylicBrush"
+                  TintColor="#141414"
+                  TintOpacity="0.55"
+                  FallbackColor="#F21A1A1A" />
+
     <!-- 无封面时的占位渐变（旧 UiKit.CoverFallback） -->
     <LinearGradientBrush x:Key="CoverFallbackBrush" StartPoint="0,0" EndPoint="1,1">
         <GradientStop Color="#FF1B3B4A" Offset="0" />
@@ -84,8 +107,8 @@
         <Setter Property="Background" Value="{StaticResource AppSurface3Brush}" />
         <Setter Property="Foreground" Value="{StaticResource AppTextBrush}" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="CornerRadius" Value="16" />
-        <Setter Property="Padding" Value="14,7" />
+        <Setter Property="CornerRadius" Value="17" />
+        <Setter Property="Padding" Value="15,7" />
         <Setter Property="FontSize" Value="12.5" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="VerticalAlignment" Value="Center" />
@@ -156,8 +179,31 @@
     <!-- ================= 卡片容器 ================= -->
 
     <Style x:Key="PanelCardBorderStyle" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource AppSurface2Brush}" />
-        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Background" Value="{StaticResource AppGlassBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AppHairlineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="16" />
+    </Style>
+
+    <!-- 更实的玻璃卡片（内容区大块面板用） -->
+    <Style x:Key="GlassPanelBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource AppGlassStrongBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AppGlassHairlineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="18" />
+    </Style>
+
+    <!-- ================= 加载骨架屏 ================= -->
+
+    <Style x:Key="SkeletonCardBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource AppSkeletonBrush}" />
+        <Setter Property="CornerRadius" Value="12" />
+    </Style>
+
+    <Style x:Key="SkeletonBarBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource AppSkeletonBarBrush}" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Height" Value="10" />
     </Style>
 
     <!-- ================= 布局工具 ================= -->
@@ -178,7 +224,8 @@
     <Style x:Key="SongListViewItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
         <Setter Property="Padding" Value="0" />
         <Setter Property="MinHeight" Value="0" />
-        <Setter Property="Margin" Value="0" />
+        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="CornerRadius" Value="10" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     </Style>
 

@@ -72,6 +72,24 @@ public sealed class PlayerService
     /// <summary>兼容旧调用（UI 重构前使用）。等价于 LoopMode == One。</summary>
     public bool IsLoopOne => LoopMode == LoopMode.One;
 
+    // ---- 睡眠定时器「播完当前曲目停止」 ----
+
+    /// <summary>
+    /// 播完当前曲目就暂停（不清队列、不自动下一首）。
+    /// 由 <see cref="SleepTimerService"/> 设置，播完后自动复位并触发 <see cref="StopAfterCurrentTriggered"/>。
+    /// </summary>
+    public bool StopAfterCurrent { get; private set; }
+
+    /// <summary>「播完当前曲目停止」已触发（定时器据此复位状态）</summary>
+    public event Action? StopAfterCurrentTriggered;
+
+    /// <summary>设置 / 取消「播完当前曲目停止」</summary>
+    public void SetStopAfterCurrent(bool value)
+    {
+        StopAfterCurrent = value;
+        Diag.Log($"StopAfterCurrent -> {value}");
+    }
+
     // ---- 循环模式展示用常量（UI 层直接取，别在 XAML 里硬编码） ----
     /// <summary>0 列表 / 1 单曲 / 2 随机 的 Segoe Fluent Icons 字形</summary>
     public static readonly string[] LoopGlyphs = { "\uE8EE", "\uE8ED", "\uE8B7" };
@@ -91,6 +109,15 @@ public sealed class PlayerService
             Diag.Log("MediaEnded");
             _ui.TryEnqueue(() =>
             {
+                // 睡眠定时器「播完当前曲目停止」：暂停并保留队列，不自动下一首
+                if (StopAfterCurrent)
+                {
+                    StopAfterCurrent = false;
+                    Pause();
+                    StopAfterCurrentTriggered?.Invoke();
+                    PlayingChanged?.Invoke(false);
+                    return;
+                }
                 if (LoopMode == LoopMode.One) { Restart(); return; }
                 Next(auto: true);
             });

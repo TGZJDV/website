@@ -74,6 +74,9 @@
                 <TextBlock Text="加载中…" FontSize="12.5" Foreground="{StaticResource AppMutedBrush}" />
             </StackPanel>
 
+            <!-- 加载骨架屏（呼吸动画由 code-behind 启动） -->
+            <StackPanel x:Name="SkeletonPanel" Spacing="16" Visibility="Collapsed" />
+
             <!-- 歌曲网格：GridView + ItemTemplate（替代旧版手工 WrapPanel） -->
             <GridView x:Name="SongsGrid"
                       ItemTemplate="{StaticResource SongCardTemplate}"

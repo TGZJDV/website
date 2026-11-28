@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Controls/LyricsView.xaml 歌词渲染控件（逐行 + 逐字）
+    ============================================================================
+    一个可滚动的歌词列表：
+      * 同时显示多行（当前行居中高亮放大，上下行半透明小字）
+      * 长行最多换行两行，不用省略号裁切（TextTrimming=None + MaxLines=2）
+      * 逐字行（Enhanced LRC）按播放进度给每个片段（Run）上色：已唱主色、当前片段加粗
+      * 用户手动滚动时暂停自动跟随，4 秒后恢复
+
+    交互与解析逻辑都在 LyricsView.xaml.cs；本文件只放视觉结构。
+-->
+<UserControl
+    x:Class="FamousMusic.Desktop.Controls.LyricsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid>
+        <ScrollViewer x:Name="Scroller"
+                      VerticalScrollBarVisibility="Hidden"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollMode="Enabled"
+                      IsTabStop="False"
+                      ViewChanged="Scroller_ViewChanged">
+            <StackPanel x:Name="LinesPanel" Padding="4,90,18,90" Spacing="8" />
+        </ScrollViewer>
+
+        <TextBlock x:Name="EmptyText"
+                   Text="正在加载歌词…"
+                   FontSize="13.5"
+                   Foreground="{StaticResource AppMutedBrush}"
+                   TextWrapping="Wrap"
+                   TextAlignment="Center"
+                   MaxWidth="360"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Visibility="Collapsed" />
+    </Grid>
+</UserControl>

@@ -21,6 +21,9 @@ public class PageBase : UserControl
     /// <summary>页面被导航进入时调用（首次与后续每次进入都会调用）</summary>
     public virtual void OnNavigatedTo() { }
 
+    /// <summary>页面被切走时调用（页面实例是复用的，这里要退订全局事件避免隐藏页面空转）</summary>
+    public virtual void OnNavigatedFrom() { }
+
     /// <summary>显示一条错误信息</summary>
     protected static void ShowError(InfoBar? bar, string message)
     {

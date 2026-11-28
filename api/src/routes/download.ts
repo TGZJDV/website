@@ -68,17 +68,17 @@ const RELEASES: Release[] = [
     name: 'Windows',
     subtitle: '桌面客户端 · WinUI 3 + .NET 8',
     available: true,
-    version: '1.1.1',
-    versionCode: 1,
-    // 两卷合计大小
-    size: 32313076,
+    version: '1.2.0',
+    versionCode: 2,
+    // 三卷合计大小
+    size: 66249970,
     minOs: 'Windows 10 1809 (x64) 及以上',
-    publishedAt: '2026-10-18',
-    file: 'FamousMusic-1.1.1-win-x64-part1.zip',
-    extraFiles: ['FamousMusic-1.1.1-win-x64-part2.zip'],
-    sha256: 'f027973f4fef4f2b418ef5158bf05e66c3ddc1669dc228d98f1f36fcd3d43840',
+    publishedAt: '2026-11-28',
+    file: 'FamousMusic-1.2.0-win-x64-part1.zip',
+    extraFiles: ['FamousMusic-1.2.0-win-x64-part2.zip', 'FamousMusic-1.2.0-win-x64-part3.zip'],
+    sha256: '7a8819e5055ee06e2ba0de4c27e773da31bd832ff6ca5df4b484a15c7cc428f0',
     installNote:
-      '分两卷下载：两个 zip 都下载后，把 part2 里的文件解压到 part1 解压出的同一目录（覆盖合并），再双击 FamousMusic.exe。已内置 Windows App SDK 运行时，无需另外安装。',
+      '分三卷下载：三个 zip 都要下载，然后全部解压到同一个目录（覆盖合并），再双击 FamousMusic.exe。已内置 .NET 8 + Windows App SDK 运行时，无需另外安装。',
   },
   {
     id: 'ios',

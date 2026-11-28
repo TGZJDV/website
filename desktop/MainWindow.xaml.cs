@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
         TryResize();
 
         Session.Current.Load();
+        // 睡眠定时器的 1 秒计时器跑在 UI 队列上（必须先注入，播放页才能用）
+        SleepTimerService.Attach(DispatcherQueue);
         PlayerService.Current.SetVolume(VolumeSlider.Value);
 
         WirePlayer();
@@ -82,6 +84,10 @@ public sealed partial class MainWindow : Window
     private void Navigate(string key)
     {
         if (_currentKey == key && ContentFrame.Content is PageBase) return;
+
+        // 页面实例是复用的：切走前先退订全局事件，避免隐藏页面继续空转刷新
+        if (ContentFrame.Content is PageBase previous) previous.OnNavigatedFrom();
+
         _currentKey = key;
 
         if (!_pages.TryGetValue(key, out var page))
@@ -101,6 +107,9 @@ public sealed partial class MainWindow : Window
         "genres" => new GenresPage(),
         "playlists" => new PlaylistsPage(),
         "me" => new MePage(),
+        "nowplaying" => new NowPlayingPage(),
+        "admintags" => new AdminTagsPage(),
+        "adminimport" => new ImportSongPage(),
         _ => new DiscoverPage(),
     };
 
@@ -209,6 +218,12 @@ public sealed partial class MainWindow : Window
     private void UpdateUserBadge()
     {
         var s = Session.Current;
+        var isAdmin = s.IsLoggedIn && s.User?.IsAdmin == 1;
+
+        // 管理员入口只对管理员显示（未登录 / 普通用户不出现）
+        NavAdminTags.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        NavAdminImport.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+
         if (s.IsLoggedIn && s.User != null)
         {
             NavUserName.Text = s.User.Username;
@@ -219,6 +234,10 @@ public sealed partial class MainWindow : Window
             NavUserName.Text = "未登录";
             NavUserSub.Text = "登录后可收藏 / 歌单";
         }
+
+        // 掉权限 / 登出时不要停在管理员页面
+        if (!isAdmin && (_currentKey == "admintags" || _currentKey == "adminimport"))
+            NavigateTo("discover");
     }
 
     /// <summary>供页面在登录 / 登出后刷新左下角用户信息</summary>
@@ -233,9 +252,15 @@ public sealed partial class MainWindow : Window
             "genres" => NavGenres,
             "playlists" => NavPlaylists,
             "me" => NavMe,
+            "nowplaying" => NavNowPlaying,
+            "admintags" => NavAdminTags,
+            "adminimport" => NavAdminImport,
             _ => NavDiscover,
         };
         NavView.SelectedItem = item;
         Navigate(key);
     }
+
+    /// <summary>点击底部播放条左侧（封面 / 歌名）打开播放页</summary>
+    private void OpenNowPlayingButton_Click(object sender, RoutedEventArgs e) => NavigateTo("nowplaying");
 }
