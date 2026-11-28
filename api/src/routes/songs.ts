@@ -9,7 +9,7 @@ import { authRequired, verifyJwt } from '../auth';
 import { toPublicSong, getExtension, makeKey } from '../utils';
 import { s3 } from '../storage';
 import { parseAudioTags } from '../id3';
-import { neteaseLyric, neteaseSearch } from '../netease';
+import { neteaseLyric, neteaseSearch, yrcToEnhancedLrc } from '../netease';
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -146,6 +146,16 @@ function lrcHasTimeline(text: string): boolean {
   return /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/.test(text);
 }
 
+/** 文本里是否含逐字标签 `<mm:ss.xx>`（契约 1.2 的 type 判定：出现即 word） */
+function hasWordLevelTags(text: string): boolean {
+  return /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/.test(text);
+}
+
+/** 根据文本判定候选类型：含逐字标签 → word，否则 line */
+function lyricTypeOf(text: string): 'word' | 'line' {
+  return hasWordLevelTags(text) ? 'word' : 'line';
+}
+
 app.get('/:id/lyric-candidates', authRequired, async (c) => {
   const id = Number(c.req.param('id'));
   if (!Number.isFinite(id)) return c.json({ error: '参数错误' }, 400);
@@ -163,6 +173,8 @@ app.get('/:id/lyric-candidates', authRequired, async (c) => {
   type LyricCandidate = {
     id: string;
     source: 'embedded' | 'netease' | 'netease-translation' | 'stored';
+    /** word=逐字（Enhanced LRC）/ line=逐行（契约 1.2） */
+    type: 'word' | 'line';
     title: string;
     subtitle: string | null;
     lrc: string;
@@ -187,6 +199,7 @@ app.get('/:id/lyric-candidates', authRequired, async (c) => {
         candidates.push({
           id: 'embedded',
           source: 'embedded',
+          type: lyricTypeOf(embedded),
           title: '内嵌歌词（音频文件）',
           subtitle: null,
           lrc: embedded,
@@ -221,29 +234,37 @@ app.get('/:id/lyric-candidates', authRequired, async (c) => {
       for (const entry of lyrics) {
         if (!entry) continue;
         const { item, lyric } = entry;
-        const raw = lyric.lyric?.trim();
-        if (!raw) continue;
+        const plain = lyric.lrc?.trim() ?? '';
+        // yrc → Enhanced LRC（逐字）；没有 yrc 就回退 plain lrc
+        const enhanced = lyric.yrc ? yrcToEnhancedLrc(lyric.yrc) : null;
+        if (!plain && !enhanced) continue;
 
         const label = `${item.title}${item.artist ? ` - ${item.artist}` : ''}`;
+        const isWord = enhanced !== null;
+        const candidateLrc = enhanced ?? plain;
         candidates.push({
           id: `netease-${item.sourceId}`,
           source: 'netease',
+          type: isWord ? 'word' : 'line',
           title: label,
           subtitle: item.album,
-          lrc: raw,
-          synced: lrcHasTimeline(raw),
+          lrc: candidateLrc,
+          synced: lrcHasTimeline(candidateLrc),
         });
 
         // 有翻译时额外一条：正文 = 原文 + 空行 + 翻译（客户端可直接预览）
-        const translation = lyric.translation?.trim();
+        // 翻译候选固定 line：原文优先用 plain lrc（没有才退回 enhanced）
+        const translation = lyric.tlyric?.trim();
         if (translation) {
+          const base = plain || candidateLrc;
           candidates.push({
             id: `netease-translation-${item.sourceId}`,
             source: 'netease-translation',
+            type: 'line',
             title: `${label}（翻译）`,
             subtitle: item.album,
-            lrc: `${raw}\n\n${translation}`,
-            synced: lrcHasTimeline(raw),
+            lrc: `${base}\n\n${translation}`,
+            synced: lrcHasTimeline(base),
           });
         }
       }
@@ -258,6 +279,7 @@ app.get('/:id/lyric-candidates', authRequired, async (c) => {
     candidates.unshift({
       id: 'stored',
       source: 'stored',
+      type: lyricTypeOf(currentLrc),
       title: '当前使用的歌词',
       subtitle: lyricsKey,
       lrc: currentLrc,

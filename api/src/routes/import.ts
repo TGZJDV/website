@@ -15,7 +15,7 @@ import type { NeteaseSongDetail } from '../netease';
 import { authRequired, requireAdmin } from '../auth';
 import { s3 } from '../storage';
 import { toPublicSong } from '../utils';
-import { neteaseCover, neteaseLyric, neteaseSongDetail } from '../netease';
+import { neteaseCover, neteaseLyric, neteaseSongDetail, yrcToEnhancedLrc } from '../netease';
 import {
   downloadAudio,
   estimateMp3DurationSec,
@@ -283,7 +283,9 @@ app.post(
     if (body.saveLyric !== false) {
       try {
         const lyric = await neteaseLyric(body.sourceId, 8000);
-        const text = lyric.lyric?.trim();
+        // 优先存逐字版（yrc → Enhanced LRC，见 docs/client-contracts.md 1.1），拿不到才回退逐行 lrc
+        const wordLrc = lyric.yrc ? yrcToEnhancedLrc(lyric.yrc) : null;
+        const text = (wordLrc ?? lyric.lrc)?.trim();
         if (text) {
           const key = `lyrics/${uuid}.lrc`;
           await storage.put(key, new TextEncoder().encode(text), 'text/plain; charset=utf-8');
@@ -409,7 +411,9 @@ app.post(
     let lyricsKey: string | null = null;
     try {
       const lyric = await neteaseLyric(body.sourceId, 8000);
-      const text = lyric.lyric?.trim();
+      // 与 /save 一致：优先逐字版，拿不到才回退逐行 lrc
+      const wordLrc = lyric.yrc ? yrcToEnhancedLrc(lyric.yrc) : null;
+      const text = (wordLrc ?? lyric.lrc)?.trim();
       if (text) {
         const key = `lyrics/${uuid}.lrc`;
         await storage.put(key, new TextEncoder().encode(text), 'text/plain; charset=utf-8');

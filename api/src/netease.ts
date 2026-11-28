@@ -72,10 +72,14 @@ export type NeteaseCover = {
   mime: string;
 };
 
-/** 歌词（LRC 原文 + 可选中英翻译） */
+/** 歌词（plain LRC + 翻译 + 逐字 yrc） */
 export type NeteaseLyric = {
-  lyric: string | null;
-  translation: string | null;
+  /** 逐行 LRC 原文 */
+  lrc: string | null;
+  /** 中英翻译 LRC 原文 */
+  tlyric: string | null;
+  /** 逐字歌词 yrc 原文（很多歌没有，为 null）；用 yrcToEnhancedLrc 转换 */
+  yrc: string | null;
 };
 
 // ---------- JSON 取值小工具（上游字段是不可信外部数据） ----------
@@ -230,18 +234,103 @@ export async function neteaseSearch(
   return candidates;
 }
 
+// ---------- yrc（逐字歌词）→ Enhanced LRC ----------
+// 格式真源：docs/client-contracts.md 第 1 节（三端共用，改动必须同步文档）。
+// 原格式：`[行起始ms,行时长ms](首字起始ms,首字时长ms,?)文本(下一字起始,...)文本...`
+// 输出：  `[mm:ss.xx]<mm:ss.xx>文本<mm:ss.xx>文本...`
+
+/** 毫秒 → mm:ss.xx（毫秒截断到百分秒，分钟/秒补零） */
+function formatLrcTime(ms: number): string {
+  const total = Number.isFinite(ms) && ms > 0 ? Math.trunc(ms) : 0;
+  const minutes = Math.floor(total / 60000);
+  const seconds = Math.floor((total % 60000) / 1000);
+  const hundredths = Math.floor((total % 1000) / 10);
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
+}
+
+/** 判断 index 处是否是一个 yrc 片段组 `(start,dur,tag)` */
+function isYrcFragmentGroupAt(text: string, index: number): boolean {
+  return /^\(\d+\s*,\s*\d+(?:\s*,\s*-?\d+)?\)/.test(text.slice(index, index + 40));
+}
+
 /**
- * 取网易云歌词（含翻译）。
+ * yrc → Enhanced LRC（契约 1.1）。这是**格式唯一实现**。
+ *
+ * - 行时间取 `[行起始ms,行时长ms]` 的起始；各片段时间取 `(start,dur,tag)` 的 start
+ * - `[0,0]` 这类元信息行（作词/作曲）照常输出，时间即 00:00.00
+ * - 无法解析 / 空内容 → 返回 null（调用方回退 plain lrc）
+ * - 片段文本原样保留（英文单词间的空格有意义），只去掉行首第一段的前导空白与行尾空白
+ */
+export function yrcToEnhancedLrc(yrc: string): string | null {
+  if (typeof yrc !== 'string' || !yrc.trim()) return null;
+
+  const out: string[] = [];
+  for (const rawLine of yrc.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const header = /^\[(\d+),(\d+)\]/.exec(line);
+    if (!header) continue;
+    const lineStart = Number(header[1]);
+    let pos = header[0].length;
+
+    const fragments: Array<{ start: number; text: string }> = [];
+    while (pos < line.length) {
+      if (!isYrcFragmentGroupAt(line, pos)) break;
+      const close = line.indexOf(')', pos);
+      if (close < 0) break;
+      const start = Number(line.slice(pos + 1, close).split(',')[0]);
+      if (!Number.isFinite(start)) break;
+      pos = close + 1;
+
+      // 片段文本直到下一个「像片段组」的 '(' 或行尾（歌词本身可能含普通括号）
+      let next = -1;
+      for (let i = pos; i < line.length; i++) {
+        if (line[i] === '(' && isYrcFragmentGroupAt(line, i)) {
+          next = i;
+          break;
+        }
+      }
+      const text = next === -1 ? line.slice(pos) : line.slice(pos, next);
+      fragments.push({ start, text });
+      if (next === -1) {
+        pos = line.length;
+        break;
+      }
+      pos = next;
+    }
+
+    if (fragments.length === 0) continue; // 无法解析的行直接跳过
+
+    let body = fragments
+      .map(
+        (fragment, index) =>
+          `<${formatLrcTime(fragment.start)}>${
+            index === 0 ? fragment.text.replace(/^\s+/, '') : fragment.text
+          }`
+      )
+      .join('');
+    body = body.replace(/\s+$/, '');
+    out.push(`[${formatLrcTime(lineStart)}]${body}`);
+  }
+
+  return out.length > 0 ? out.join('\n') : null;
+}
+
+/**
+ * 取网易云歌词（plain LRC + 翻译 + 逐字 yrc）。
  * 上游不可达 / 非 2xx 抛 NeteaseUnavailableError（路由层按“少几条候选”降级）；
- * 正常响应但没有歌词时返回 { lyric: null, translation: null }。
+ * 正常响应但没有歌词时对应字段为 null。
  */
 export async function neteaseLyric(id: number, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<NeteaseLyric> {
-  const url = `${NETEASE_BASE}/api/song/lyric?id=${id}&lv=1&kv=1&tv=-1`;
+  // lv/kv/tv 传 -1 关闭多余内容；yv=1 请求逐字歌词（yrc）
+  const url = `${NETEASE_BASE}/api/song/lyric?id=${id}&lv=-1&kv=-1&tv=-1&rv=1&yv=1`;
   const data = await fetchNeteaseJson(url, timeoutMs);
   const root = asRecord(data);
   return {
-    lyric: asString(asRecord(root?.lrc)?.lyric),
-    translation: asString(asRecord(root?.tlyric)?.lyric),
+    lrc: asString(asRecord(root?.lrc)?.lyric),
+    tlyric: asString(asRecord(root?.tlyric)?.lyric),
+    yrc: asString(asRecord(root?.yrc)?.lyric),
   };
 }
 
