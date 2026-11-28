@@ -17,9 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material3.AlertDialog
@@ -57,6 +59,7 @@ import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.SongCover
 import com.tgzjdv.music.ui.components.TitleBadge
 import com.tgzjdv.music.ui.components.UserAvatar
+import com.tgzjdv.music.ui.components.glassPanel
 import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.theme.AppPrimary
@@ -72,6 +75,8 @@ fun SongDetailScreen(
     songId: Int,
     onBack: () -> Unit,
     onLogin: () -> Unit,
+    /** 写入 NFC 标签（本地操作，登录用户可用） */
+    onNfcWrite: (Int) -> Unit = {},
 ) {
     var song by remember { mutableStateOf<Song?>(null) }
     var favoriteCount by remember { mutableStateOf(0) }
@@ -222,6 +227,36 @@ fun SongDetailScreen(
                             message = "标签已更新"
                         },
                     )
+                }
+
+                // 写入 NFC 标签（纯本地操作：登录用户都能用，把这首歌写到标签上，贴一下即播放）
+                if (user != null) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassPanel(RoundedCornerShape(18.dp))
+                            .clickable { onNfcWrite(songId) }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Nfc, contentDescription = null, tint = AppPrimary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "写入 NFC 标签",
+                                color = AppText,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "贴一下标签，手机一碰就打开 App 播放这首歌",
+                                color = AppMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppMuted)
+                    }
                 }
 
                 // 评论

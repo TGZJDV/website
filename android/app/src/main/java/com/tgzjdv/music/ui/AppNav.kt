@@ -1,6 +1,7 @@
 package com.tgzjdv.music.ui
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -49,6 +51,7 @@ import com.tgzjdv.music.ui.screens.HomeScreen
 import com.tgzjdv.music.ui.screens.ImportSongScreen
 import com.tgzjdv.music.ui.screens.LoginScreen
 import com.tgzjdv.music.ui.screens.MeScreen
+import com.tgzjdv.music.ui.screens.NfcWriteScreen
 import com.tgzjdv.music.ui.screens.NowPlayingScreen
 import com.tgzjdv.music.ui.screens.PlaylistDetailScreen
 import com.tgzjdv.music.ui.screens.PlaylistsScreen
@@ -71,6 +74,10 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.tgzjdv.music.data.BackgroundStore
 import com.tgzjdv.music.data.BgMode
+import com.tgzjdv.music.data.ApiClient
+import com.tgzjdv.music.data.DeepLinkBus
+import com.tgzjdv.music.playback.PlayerManager
+import kotlinx.coroutines.delay
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.graphics.FilterQuality
@@ -95,11 +102,14 @@ object Routes {
     const val SETTINGS = "settings"
     /** 管理员：导入在线歌曲 */
     const val IMPORT_SONG = "import_song"
+    /** 把歌曲写入 NFC 标签 */
+    const val NFC_WRITE = "nfc_write/{id}"
 
     const val GENRES_WITH_ARG = "genres?genre={genre}"
 
     fun playlist(id: Int) = "playlist/$id"
     fun song(id: Int) = "song/$id"
+    fun nfcWrite(id: Int) = "nfc_write/$id"
     fun genres(genre: String?) =
         if (genre.isNullOrBlank()) GENRES else "$GENRES?genre=${Uri.encode(genre)}"
 }
@@ -132,6 +142,30 @@ fun AppRoot() {
     // 它们位于内容层内部，若采样内容层＝在自己的采样层里画自己 → HWUI 栈溢出闪退。
     // 这一份只画背景，是内容层的**兄弟节点**，所以安全。
     val bgBackdrop = rememberLayerBackdrop()
+
+    // NFC / App Links 深链：取到歌曲 id → 拉详情 → 播放并跳到播放页
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        DeepLinkBus.pendingSongId.collect { pendingId ->
+            val songId = pendingId ?: return@collect
+            // 先消费掉，保证不管后面成功失败都只处理一次
+            DeepLinkBus.consume()
+            runCatching { ApiClient.songDetail(songId) }
+                .onSuccess { detail ->
+                    // 冷启动贴标签时 MediaController 可能还没连好，等最多 5 秒再播放
+                    var waited = 0
+                    while (!PlayerManager.state.value.connected && waited < 5_000) {
+                        delay(100)
+                        waited += 100
+                    }
+                    PlayerManager.playSong(detail.song, listOf(detail.song))
+                    nav.navigate(Routes.PLAY) { launchSingleTop = true }
+                }
+                .onFailure {
+                    Toast.makeText(context, "歌曲不存在或已删除", Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
 
     Scaffold(
         containerColor = AppSurface,
@@ -251,6 +285,16 @@ fun AppRoot() {
                         songId = entry.arguments?.getInt("id") ?: 0,
                         onBack = { nav.popBackStack() },
                         onLogin = { nav.navigate(Routes.LOGIN) },
+                        onNfcWrite = { id -> nav.navigate(Routes.nfcWrite(id)) },
+                    )
+                }
+                composable(
+                    route = Routes.NFC_WRITE,
+                    arguments = listOf(navArgument("id") { type = NavType.IntType }),
+                ) { entry ->
+                    NfcWriteScreen(
+                        songId = entry.arguments?.getInt("id") ?: 0,
+                        onBack = { nav.popBackStack() },
                     )
                 }
                 composable(Routes.UPLOAD) {
