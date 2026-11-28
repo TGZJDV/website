@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.tgzjdv.music",
+      "sha256_cert_fingerprints": ["59:8E:AF:02:F9:34:F2:B6:C1:11:F7:79:16:F6:37:5A:C4:6B:09:D8:E4:B7:2E:95:D8:DC:74:05:EC:A8:93:96"]
+    }
+  }
+]
