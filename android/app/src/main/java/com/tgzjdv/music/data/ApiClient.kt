@@ -1,17 +1,24 @@
 package com.tgzjdv.music.data
 
 import com.tgzjdv.music.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.Serializable
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.logging.HttpLoggingInterceptor
+import okio.BufferedSink
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -64,6 +71,28 @@ object ApiClient {
                 }
                 chain.proceed(req)
             }
+            .addInterceptor(
+                HttpLoggingInterceptor().apply {
+                    level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
+                    else HttpLoggingInterceptor.Level.NONE
+                }
+            )
+            .build()
+    }
+
+    /**
+     * 外链下载 / 直传专用的 OkHttp。
+     *
+     * 故意**不注入** App 的 Authorization 头：音源直链是第三方地址，把用户 JWT 发过去是泄露；
+     * OSS 预签名 PUT 也不需要 header 鉴权。超时按大文件放宽（读/写 60s，不设总时长）。
+     */
+    private val transferHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
             .addInterceptor(
                 HttpLoggingInterceptor().apply {
                     level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
@@ -205,6 +234,136 @@ object ApiClient {
                 }
             }
         }
+
+    // ---------- 直传：流式下载音频 / 流式上传到 OSS（带进度，可取消） ----------
+
+    /**
+     * 流式下载到本地临时文件，边下边回调进度。
+     *
+     * @param total 为 null 表示服务端没给 Content-Length（界面显示「已下载 MB」）
+     * 协程取消时会 `call.cancel()` 打断底层 socket，并抛 CancellationException，调用方记得删临时文件。
+     */
+    suspend fun downloadToFile(
+        url: String,
+        dest: File,
+        onProgress: (downloaded: Long, total: Long?) -> Unit,
+    ): Long = withContext(Dispatchers.IO) {
+        val call = transferHttp.newCall(Request.Builder().url(url).get().build())
+        val cancelHook = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) call.cancel()
+        }
+        try {
+            call.execute().use { res ->
+                if (!res.isSuccessful) {
+                    val fallback = if (res.code >= 500) {
+                        "音源服务器繁忙（HTTP ${res.code}），请稍后重试"
+                    } else {
+                        "音频下载失败（HTTP ${res.code}）"
+                    }
+                    throw ApiException(fallback, res.code)
+                }
+                val body = res.body ?: throw ApiException("音频下载失败：响应为空", 0)
+                val total = body.contentLength().takeIf { it > 0L }
+                var downloaded = 0L
+                dest.parentFile?.mkdirs()
+                dest.outputStream().use { out ->
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        var lastReported = 0L
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                            downloaded += read
+                            // 每 256KB 回报一次，别让 UI 每块都重组
+                            if (downloaded - lastReported >= 256 * 1024 || downloaded == total) {
+                                lastReported = downloaded
+                                onProgress(downloaded, total)
+                            }
+                        }
+                    }
+                }
+                onProgress(downloaded, total)
+                downloaded
+            }
+        } catch (e: IOException) {
+            // 取消时 call.cancel() 会让读抛 IO 异常：先确认协程是否已被取消，
+            // 是取消就转成 CancellationException（调用方据此静默收尾），否则才是真正的网络失败。
+            coroutineContext.ensureActive()
+            throw ApiException("音频下载失败：$NETWORK_ERROR_MESSAGE", 0)
+        } finally {
+            cancelHook?.dispose()
+        }
+    }
+
+    /**
+     * 流式直传文件到预签名 PUT 地址（边传边回调进度）。
+     * 预签名 PUT 幂等，调用方失败后可以安全重试一次。
+     */
+    suspend fun uploadFileToPresigned(
+        url: String,
+        file: File,
+        contentType: String,
+        onProgress: (sent: Long, total: Long) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val total = file.length().coerceAtLeast(0L)
+        val body = ProgressFileBody(file, contentType.toMediaType(), total, onProgress)
+        val call = transferHttp.newCall(Request.Builder().url(url).put(body).build())
+        val cancelHook = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) call.cancel()
+        }
+        try {
+            call.execute().use { res ->
+                if (!res.isSuccessful) {
+                    val fallback = if (res.code >= 500) {
+                        "存储服务繁忙（HTTP ${res.code}），请稍后重试"
+                    } else {
+                        "音频上传失败（HTTP ${res.code}）"
+                    }
+                    throw ApiException(fallback, res.code)
+                }
+            }
+            onProgress(total, total)
+        } catch (e: IOException) {
+            // 同下载：取消导致的写失败要转成 CancellationException，别让 UI 报「网络失败」
+            coroutineContext.ensureActive()
+            throw ApiException("音频上传失败：$NETWORK_ERROR_MESSAGE", 0)
+        } finally {
+            cancelHook?.dispose()
+        }
+    }
+
+    /** 计数 RequestBody：写文件时回报已发送字节数（用于上传进度条） */
+    private class ProgressFileBody(
+        private val file: File,
+        private val mediaType: MediaType,
+        private val totalBytes: Long,
+        private val onProgress: (sent: Long, total: Long) -> Unit,
+    ) : RequestBody() {
+        override fun contentType(): MediaType = mediaType
+
+        override fun contentLength(): Long = totalBytes
+
+        override fun writeTo(sink: BufferedSink) {
+            var sent = 0L
+            var lastReported = 0L
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    sink.write(buffer, 0, read)
+                    sent += read
+                    if (sent - lastReported >= 256 * 1024 || sent == totalBytes) {
+                        lastReported = sent
+                        onProgress(sent, totalBytes)
+                    }
+                }
+            }
+            onProgress(sent, totalBytes)
+        }
+    }
 
     // ---------- 认证 ----------
 
@@ -476,6 +635,24 @@ object ApiClient {
             "POST", "/admin/import/save",
             ImportSaveRequest(source, sourceId, saveLyric),
             ImportSaveRequest.serializer(), ImportSaveResponse.serializer()
+        )
+
+    /**
+     * 直传第 1 步：解析音源直链 + 生成音频的 OSS 预签名 PUT（15 分钟有效）。
+     * 旧版后端没有这个接口会返回 404 → 调用方回退到 [adminImportSave]（Worker 中转）。
+     */
+    suspend fun adminImportPrepare(source: String, sourceId: Long): ImportPrepareResponse =
+        sendDecoded(
+            "POST", "/admin/import/prepare",
+            ImportPrepareRequest(source, sourceId),
+            ImportPrepareRequest.serializer(), ImportPrepareResponse.serializer()
+        )
+
+    /** 直传第 3 步：音频已经由客户端直接 PUT 到 OSS，这里只提交入库（写操作，不自动重试） */
+    suspend fun adminImportCommit(req: ImportCommitRequest): ImportSaveResponse =
+        sendDecoded(
+            "POST", "/admin/import/commit", req,
+            ImportCommitRequest.serializer(), ImportSaveResponse.serializer()
         )
 
     // ---------- 资源地址 ----------

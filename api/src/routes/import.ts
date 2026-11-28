@@ -102,8 +102,14 @@ app.get('/search', authRequired, requireAdmin, async (c) => {
   if (!source) return c.json({ error: '目前仅支持网易云音源（source=netease）' }, 400);
 
   try {
-    const candidates = await searchMusicSource(q, 20, page, source);
-    return c.json({ success: true, source, query: q, candidates });
+    const result = await searchMusicSource(q, 20, page, source);
+    return c.json({
+      success: true,
+      source,
+      provider: result.provider,
+      query: q,
+      candidates: result.candidates,
+    });
   } catch (err) {
     console.error('音源搜索失败:', err);
     return c.json({ error: '音源搜索服务繁忙，请稍后重试' }, 502);
@@ -321,6 +327,216 @@ app.post(
       return c.json({ success: true, song: toPublicSong(row as Record<string, unknown>) }, 201);
     }
     // 极端情况：插入成功但回查失败，按已知字段拼一个
+    return c.json(
+      {
+        success: true,
+        song: {
+          id: newId,
+          title,
+          artist,
+          genre: '其他',
+          cover_key: coverKey,
+          audio_key: audioKey,
+          lyrics_key: lyricsKey,
+          duration,
+          uploader_id: user.id,
+          created_at: new Date().toISOString(),
+        },
+      },
+      201
+    );
+  }
+);
+
+// ---------- 4) 客户端直传：prepare（预签名 PUT + 顺带转存封面/歌词） ----------
+app.post(
+  '/prepare',
+  authRequired,
+  requireAdmin,
+  zValidator('json', previewSchema, (result, c) => {
+    if (!result.success) return c.json({ error: '参数格式不正确' }, 400);
+  }),
+  async (c) => {
+    const body = c.req.valid('json');
+    const source = normalizeSource(body.source);
+    if (!source) return c.json({ error: '目前仅支持网易云音源（source=netease）' }, 400);
+
+    const detailResult = await loadDetail(body.sourceId);
+    if (!detailResult.ok) {
+      return detailResult.reason === 'unavailable'
+        ? c.json({ error: UNAVAILABLE_DETAIL }, 502)
+        : c.json({ error: '网易云没有找到该歌曲' }, 404);
+    }
+    const detail = detailResult.detail;
+    const title = detail.title.trim();
+    const artist = detail.artist.trim();
+    if (!title) return c.json({ error: '无法获取歌曲标题，请稍后再试' }, 502);
+
+    // 1) 解析音源直链（三态）
+    const audio = await fetchAudioUrl(body.sourceId, source);
+    if (audio.status === 'unavailable') {
+      return c.json({ error: '该歌曲没有可用音源（可能是 VIP 或版权限制）' }, 422);
+    }
+    if (audio.status === 'error') {
+      console.error('prepare 取音源失败:', audio.reason);
+      return c.json({ error: '音源服务繁忙，请稍后重试' }, 502);
+    }
+
+    const storage = s3(c.env);
+    const uuid = crypto.randomUUID();
+    const ext = audioExtensionFromUrl(audio.url);
+    const audioKey = `songs/${uuid}.${ext}`;
+    const uploadContentType = audioContentType(ext);
+    // 15 分钟有效的预签名 PUT：客户端直传 OSS，不经 Worker 中转（解决保存慢）
+    const uploadUrl = await storage.getSignedPutUrl(audioKey, 900);
+
+    // 2) 顺带转存封面（失败不阻塞）
+    let coverKey: string | null = null;
+    if (detail.coverUrl) {
+      const cover = await neteaseCover(detail.coverUrl);
+      if (cover) {
+        const key = `covers/${uuid}.${coverExtension(cover.mime)}`;
+        try {
+          await storage.put(key, cover.bytes, cover.mime);
+          coverKey = key;
+        } catch (err) {
+          console.error('prepare 封面上传失败（忽略）:', err);
+        }
+      }
+    }
+
+    // 3) 顺带转存歌词（失败不阻塞）
+    let lyricsKey: string | null = null;
+    try {
+      const lyric = await neteaseLyric(body.sourceId, 8000);
+      const text = lyric.lyric?.trim();
+      if (text) {
+        const key = `lyrics/${uuid}.lrc`;
+        await storage.put(key, new TextEncoder().encode(text), 'text/plain; charset=utf-8');
+        lyricsKey = key;
+      }
+    } catch (err) {
+      console.error('prepare 歌词获取/上传失败（忽略）:', err);
+    }
+
+    return c.json({
+      success: true,
+      source,
+      sourceId: body.sourceId,
+      title,
+      artist,
+      album: detail.album,
+      durationMs: detail.durationMs,
+      coverUrl: detail.coverUrl,
+      audioUrl: audio.url,
+      audioKey,
+      uploadUrl,
+      uploadContentType,
+      br: audio.br,
+      sizeBytes: audio.sizeBytes,
+      coverKey,
+      lyricsKey,
+    });
+  }
+);
+
+// ---------- 5) 客户端直传：commit（校验 key → 服务端重取元数据 → 写库） ----------
+const commitSchema = z.object({
+  source: z.string().optional(),
+  sourceId: z.coerce.number().int().positive(),
+  audioKey: z.string().min(1),
+  coverKey: z.string().nullable().optional(),
+  lyricsKey: z.string().nullable().optional(),
+  sizeBytes: z.number().int().nonnegative().nullable().optional(),
+});
+
+app.post(
+  '/commit',
+  authRequired,
+  requireAdmin,
+  zValidator('json', commitSchema, (result, c) => {
+    if (!result.success) return c.json({ error: '参数格式不正确' }, 400);
+  }),
+  async (c) => {
+    const user = c.get('user');
+    const body = c.req.valid('json');
+    const source = normalizeSource(body.source);
+    if (!source) return c.json({ error: '目前仅支持网易云音源（source=netease）' }, 400);
+
+    // key 前缀校验：只允许写 songs/ / covers/ / lyrics/ 下，且禁止路径穿越
+    const audioKey = body.audioKey.trim();
+    if (!audioKey.startsWith('songs/') || audioKey.includes('..')) {
+      return c.json({ error: '非法的音频 key' }, 400);
+    }
+    const coverKey = body.coverKey ? body.coverKey.trim() : null;
+    if (coverKey && (!coverKey.startsWith('covers/') || coverKey.includes('..'))) {
+      return c.json({ error: '非法的封面 key' }, 400);
+    }
+    const lyricsKey = body.lyricsKey ? body.lyricsKey.trim() : null;
+    if (lyricsKey && (!lyricsKey.startsWith('lyrics/') || lyricsKey.includes('..'))) {
+      return c.json({ error: '非法的歌词 key' }, 400);
+    }
+
+    // 元数据一律服务端按 sourceId 重取，不信任客户端
+    const detailResult = await loadDetail(body.sourceId);
+    if (!detailResult.ok) {
+      return detailResult.reason === 'unavailable'
+        ? c.json({ error: UNAVAILABLE_DETAIL }, 502)
+        : c.json({ error: '网易云没有找到该歌曲' }, 404);
+    }
+    const detail = detailResult.detail;
+    const title = detail.title.trim();
+    const artist = detail.artist.trim();
+    if (!title) return c.json({ error: '无法获取歌曲标题，请稍后再试' }, 502);
+
+    // 重复保护（同 title + artist）
+    const dup = await c.env.DB.prepare('SELECT id FROM songs WHERE title = ? AND artist = ?')
+      .bind(title, artist)
+      .first<{ id: number }>();
+    if (dup) return c.json({ error: '曲库中已有同名歌曲' }, 409);
+
+    // 确认音频对象确实已上传（1 字节 Range 探测）
+    const storage = s3(c.env);
+    const uploaded = await storage.getHead(audioKey, 1);
+    if (!uploaded || uploaded.bytes.length === 0) {
+      return c.json({ error: '音频尚未上传完成，请重新上传' }, 400);
+    }
+
+    // 时长：优先网易云详情；拿不到就先用 0（不做不靠谱的码率推算，避免显示错误时长）
+    const duration = Math.max(
+      0,
+      Math.min(
+        detail.durationMs && detail.durationMs > 0 ? Math.round(detail.durationMs / 1000) : 0,
+        24 * 3600
+      )
+    );
+
+    let insertResult;
+    try {
+      insertResult = await c.env.DB.prepare(
+        'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+        .bind(title, artist, '其他', coverKey, audioKey, lyricsKey, duration, user.id)
+        .run();
+    } catch (err) {
+      console.error('commit 入库失败:', err);
+      // 尽力清理本次上传对象
+      for (const key of [audioKey, coverKey, lyricsKey]) {
+        if (key) await storage.remove(key).catch(() => {});
+      }
+      return c.json({ error: '写入曲库失败，请稍后再试' }, 502);
+    }
+
+    const newId = Number(insertResult.meta.last_row_id);
+    const row = await c.env.DB.prepare(
+      `SELECT s.*, u.username AS uploader_name, u.title AS uploader_title
+       FROM songs s JOIN users u ON s.uploader_id = u.id WHERE s.id = ?`
+    )
+      .bind(newId)
+      .first();
+    if (row) {
+      return c.json({ success: true, song: toPublicSong(row as Record<string, unknown>) }, 201);
+    }
     return c.json(
       {
         success: true,

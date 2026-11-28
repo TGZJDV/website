@@ -387,6 +387,53 @@ data class ImportSaveResponse(
     val song: AdminSongItem = AdminSongItem(),
 )
 
+// ---------- 管理员：导入直传（prepare → 客户端下载/直传 → commit） ----------
+// POST /admin/import/prepare  body {source, sourceId}
+// POST /admin/import/commit   body {source, sourceId, audioKey, coverKey?, lyricsKey?, sizeBytes?}
+
+@Serializable
+data class ImportPrepareRequest(
+    @SerialName("source") val source: String = "netease",
+    val sourceId: Long = 0L,
+)
+
+/**
+ * 直传第 1 步：服务端解析音源直链 + 生成音频的 OSS 预签名 PUT（15 分钟有效），
+ * 顺带把封面/歌词转存 OSS（失败不阻塞，对应 key 为 null）。
+ */
+@Serializable
+data class ImportPrepareResponse(
+    val success: Boolean = true,
+    val source: String = "netease",
+    val sourceId: Long = 0L,
+    val title: String = "",
+    val artist: String = "",
+    val album: String? = null,
+    val durationMs: Long? = null,
+    val coverUrl: String? = null,
+    /** 音源直链（客户端直接下载，不经过 Worker 中转） */
+    val audioUrl: String = "",
+    /** 音频在 OSS 里的 key，commit 时回传 */
+    val audioKey: String = "",
+    /** 音频的预签名 PUT 地址 */
+    val uploadUrl: String = "",
+    val uploadContentType: String = "audio/mpeg",
+    val coverKey: String? = null,
+    val lyricsKey: String? = null,
+    /** 可选：服务端探到的音频大小（没有就 null，客户端下载时用 Content-Length） */
+    val sizeBytes: Long? = null,
+)
+
+@Serializable
+data class ImportCommitRequest(
+    @SerialName("source") val source: String = "netease",
+    val sourceId: Long = 0L,
+    val audioKey: String,
+    val coverKey: String? = null,
+    val lyricsKey: String? = null,
+    val sizeBytes: Long? = null,
+)
+
 // ---------- 请求体 ----------
 
 @Serializable

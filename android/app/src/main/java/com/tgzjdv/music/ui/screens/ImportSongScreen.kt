@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +60,8 @@ import coil.compose.AsyncImage
 import com.tgzjdv.music.data.ApiClient
 import com.tgzjdv.music.data.ApiException
 import com.tgzjdv.music.data.ImportCandidate
+import com.tgzjdv.music.data.ImportCommitRequest
+import com.tgzjdv.music.data.ImportPrepareResponse
 import com.tgzjdv.music.data.ImportPreviewResponse
 import com.tgzjdv.music.data.isNetworkFailure
 import com.tgzjdv.music.data.isServerBusy
@@ -72,9 +76,11 @@ import com.tgzjdv.music.ui.theme.AppSurface3
 import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.util.formatDurationMs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 /** 试听用的独立播放器持有者：不参与 Compose 状态，避免每次 state 变化都触发重组 */
 private class PreviewAudioHolder {
@@ -84,6 +90,9 @@ private class PreviewAudioHolder {
 
 /** 试听最多播多久（秒） */
 private const val PREVIEW_SECONDS = 30
+
+/** 保存进度阶段：直传流程 prepare → 下载 → 上传 → commit（LEGACY = 旧后端 Worker 中转） */
+private enum class ImportSaveStage { IDLE, PREPARING, DOWNLOADING, UPLOADING, COMMITTING, LEGACY }
 
 /**
  * 管理员「导入在线歌曲」页：搜索网易云 → 预览（音源状态/是否已有）→ 试听 → 保存入库。
@@ -116,6 +125,14 @@ fun ImportSongScreen(onBack: () -> Unit) {
     // 保存失败是否可重试（网络/5xx 才给「重试保存」；409/422 这类业务错误重试没意义）
     var saveRetryable by remember { mutableStateOf(false) }
     var importedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    // 直传进度状态机：prepare → download（可取消）→ upload（可取消）→ commit
+    var saveStage by remember { mutableStateOf(ImportSaveStage.IDLE) }
+    var transferDone by remember { mutableStateOf(0L) }
+    var transferTotal by remember { mutableStateOf<Long?>(null) }
+    // 保存协程 + 下载临时文件：取消按钮 / 离开页面都靠它中断并清理
+    var saveJob by remember { mutableStateOf<Job?>(null) }
+    var downloadTempFile by remember { mutableStateOf<File?>(null) }
 
     var previewPlaying by remember { mutableStateOf(false) }
     var previewPreparing by remember { mutableStateOf(false) }
@@ -232,38 +249,165 @@ fun ImportSongScreen(onBack: () -> Unit) {
         }
     }
 
+    // 进页面顺手清理上次异常退出留下的临时文件（import_*.part）
+    LaunchedEffect(Unit) {
+        runCatching {
+            context.cacheDir
+                .listFiles { f -> f.name.startsWith("import_") && f.name.endsWith(".part") }
+                ?.forEach { f -> runCatching { f.delete() } }
+        }
+    }
+
+    /** 直传 OSS：幂等 PUT，失败重试一次（取消则直接向上抛，让外层 finally 清理） */
+    suspend fun uploadWithOneRetry(
+        prepared: ImportPrepareResponse,
+        file: File,
+        onProgress: (Long, Long) -> Unit,
+    ) {
+        var attempt = 0
+        while (true) {
+            try {
+                ApiClient.uploadFileToPresigned(
+                    url = prepared.uploadUrl,
+                    file = file,
+                    contentType = prepared.uploadContentType,
+                    onProgress = onProgress,
+                )
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                attempt++
+                if (attempt >= 2) throw e
+                delay(300)
+            }
+        }
+    }
+
+    /** 取消进行中的保存：中断下载/上传；临时文件在协程 finally 里删 */
+    fun cancelSave() {
+        val job = saveJob ?: return
+        job.cancel()
+        Toast.makeText(context, "已取消导入", Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * 保存 = prepare → 手机直接下载音频 → 预签名直传 OSS → commit 入库。
+     *
+     * 进度用 [saveStage] + [transferDone]/[transferTotal] 驱动，下载/上传都可取消；
+     * 旧后端没有 /prepare（404）时回退到原来的 Worker 中转接口 [ApiClient.adminImportSave]。
+     */
     fun save() {
         val current = preview ?: return
         if (saving || current.audioUrl == null || current.existingSongId != null) return
-        scope.launch {
-            saving = true
-            saveError = null
-            saveRetryable = false
-            runCatching { ApiClient.adminImportSave(source = "netease", sourceId = current.sourceId, saveLyric = true) }
-                .onSuccess { res ->
+        saveError = null
+        saveRetryable = false
+        saving = true
+        saveStage = ImportSaveStage.PREPARING
+        transferDone = 0L
+        transferTotal = current.sizeBytes
+        val job = scope.launch {
+            val tempFile = File(context.cacheDir, "import_${current.sourceId}_${System.currentTimeMillis()}.part")
+            downloadTempFile = tempFile
+            try {
+                // ① 服务端准备：解析音源 + 生成 OSS 预签名 PUT
+                val prepared = try {
+                    ApiClient.adminImportPrepare(source = "netease", sourceId = current.sourceId)
+                } catch (e: ApiException) {
+                    if (e.status == 404) null else throw e
+                }
+                if (prepared == null || prepared.audioKey.isBlank() || prepared.uploadUrl.isBlank()) {
+                    // 兼容旧后端：没有 /prepare 接口 → 退回 Worker 中转下载（慢但没有进度）
+                    saveStage = ImportSaveStage.LEGACY
+                    val res = ApiClient.adminImportSave(
+                        source = "netease",
+                        sourceId = current.sourceId,
+                        saveLyric = true,
+                    )
+                    importedIds = importedIds + current.sourceId
                     Toast.makeText(
                         context,
                         "已导入：${res.song.title.ifBlank { current.title }}",
                         Toast.LENGTH_SHORT,
                     ).show()
-                    importedIds = importedIds + current.sourceId
                     releasePreviewAudio()
                     preview = null
                     selectedId = null
                     saveError = null
+                    return@launch
                 }
-                .onFailure {
-                    // 网络中断 / 5xx 才允许「重试保存」；409/422 是业务结论，重试没意义
-                    saveError = it.message
-                    saveRetryable = (it as? ApiException)?.let { e -> e.isNetworkFailure || e.isServerBusy } ?: false
+
+                // ② 手机直连音源下载音频（带进度、可取消）
+                saveStage = ImportSaveStage.DOWNLOADING
+                transferDone = 0L
+                transferTotal = prepared.sizeBytes
+                val downloadedBytes = ApiClient.downloadToFile(
+                    url = prepared.audioUrl,
+                    dest = tempFile,
+                ) { done, total ->
+                    scope.launch {
+                        transferDone = done
+                        transferTotal = total
+                    }
                 }
-            saving = false
+
+                // ③ 直传 OSS（带进度；幂等 PUT 失败重试一次）
+                saveStage = ImportSaveStage.UPLOADING
+                transferDone = 0L
+                transferTotal = downloadedBytes
+                uploadWithOneRetry(prepared, tempFile) { sent, total ->
+                    scope.launch {
+                        transferDone = sent
+                        transferTotal = total
+                    }
+                }
+
+                // ④ 提交入库（服务端按 sourceId 重新取详情，不信任客户端传的标题）
+                saveStage = ImportSaveStage.COMMITTING
+                val committed = ApiClient.adminImportCommit(
+                    ImportCommitRequest(
+                        source = "netease",
+                        sourceId = current.sourceId,
+                        audioKey = prepared.audioKey,
+                        coverKey = prepared.coverKey,
+                        lyricsKey = prepared.lyricsKey,
+                        sizeBytes = downloadedBytes,
+                    )
+                )
+                importedIds = importedIds + current.sourceId
+                Toast.makeText(
+                    context,
+                    "已导入：${committed.song.title.ifBlank { current.title }}",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                releasePreviewAudio()
+                preview = null
+                selectedId = null
+                saveError = null
+            } catch (e: CancellationException) {
+                // 用户取消 / 离开页面：静默收尾，临时文件在 finally 删
+            } catch (e: Exception) {
+                saveError = e.message
+                saveRetryable = (e as? ApiException)?.let { x -> x.isNetworkFailure || x.isServerBusy } ?: false
+            } finally {
+                runCatching { tempFile.delete() }
+                if (downloadTempFile == tempFile) downloadTempFile = null
+                saving = false
+                saveStage = ImportSaveStage.IDLE
+                saveJob = null
+                transferDone = 0L
+                transferTotal = null
+            }
         }
+        saveJob = job
     }
 
-    // 离开页面必须释放试听播放器，否则会一直在后台出声
+    // 离开页面：释放试听播放器 + 中断进行中的下载（协程 finally 会删临时文件）
     DisposableEffect(Unit) {
-        onDispose { releasePreviewAudio() }
+        onDispose {
+            releasePreviewAudio()
+            saveJob?.cancel()
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -348,6 +492,9 @@ fun ImportSongScreen(onBack: () -> Unit) {
                         playing = previewPlaying,
                         preparing = previewPreparing,
                         saving = saving,
+                        saveStage = saveStage,
+                        transferDone = transferDone,
+                        transferTotal = transferTotal,
                         saveError = saveError,
                         saveRetryable = saveRetryable,
                         onTogglePlay = {
@@ -359,6 +506,7 @@ fun ImportSongScreen(onBack: () -> Unit) {
                             // 音源服务繁忙：重新调一次 preview（幂等接口，ApiClient 也会自动重试一次网络失败）
                             candidates.firstOrNull { it.sourceId == selectedId }?.let { openPreview(it) }
                         },
+                        onCancelSave = { cancelSave() },
                         onSave = { save() },
                         onDismiss = {
                             releasePreviewAudio()
@@ -472,10 +620,14 @@ private fun ImportPreviewPanel(
     playing: Boolean,
     preparing: Boolean,
     saving: Boolean,
+    saveStage: ImportSaveStage,
+    transferDone: Long,
+    transferTotal: Long?,
     saveError: String?,
     saveRetryable: Boolean,
     onTogglePlay: () -> Unit,
     onRetryPreview: () -> Unit,
+    onCancelSave: () -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -552,7 +704,12 @@ private fun ImportPreviewPanel(
         // 音源状态（三态：ok / 无版权 / 服务繁忙）
         when (audioState) {
             AudioState.OK -> Text(
-                text = "✅ 有可用音源（${preview.br ?: 320}k，约 ${sizeText(preview.sizeBytes)}）",
+                // 大小未知时给完整说明，别出现「约 未知大小」这种半截文案
+                text = "✅ 有可用音源（" + listOfNotNull(
+                    preview.br?.let { "${it}k" },
+                    preview.sizeBytes?.takeIf { it > 0 }?.let { "约 ${formatMb(it)}" }
+                        ?: "大小未知，下载时以实际为准",
+                ).joinToString(" · ") + "）",
                 color = AppPrimary,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -617,69 +774,137 @@ private fun ImportPreviewPanel(
         }
 
         Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (hasAudio) {
-                if (preparing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = AppPrimary,
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("准备中…", color = AppMuted, style = MaterialTheme.typography.labelSmall)
-                } else {
-                    Button(
-                        onClick = onTogglePlay,
-                        enabled = !saving,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AppPrimary.copy(alpha = 0.18f),
-                            contentColor = AppPrimary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+        if (saving) {
+            // 直传流程进行中：显示具体阶段 + 百分比 + 取消，而不是只有一个转圈
+            SaveProgressBlock(
+                stage = saveStage,
+                done = transferDone,
+                total = transferTotal,
+                onCancel = onCancelSave,
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (hasAudio) {
+                    if (preparing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = AppPrimary,
+                            strokeWidth = 2.dp,
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            if (playing) "暂停试听" else "试听 ${PREVIEW_SECONDS} 秒",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("准备中…", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                    } else {
+                        Button(
+                            onClick = onTogglePlay,
+                            enabled = true,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AppPrimary.copy(alpha = 0.18f),
+                                contentColor = AppPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (playing) "暂停试听" else "试听 ${PREVIEW_SECONDS} 秒",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
+                Spacer(Modifier.weight(1f))
+                Button(
+                    onClick = onSave,
+                    enabled = hasAudio && !alreadyExists,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AppPrimary,
+                        disabledContainerColor = AppPrimary.copy(alpha = 0.35f),
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = when {
+                            alreadyExists -> "曲库已有"
+                            audioState == AudioState.ERROR -> "音源繁忙"
+                            !hasAudio -> "无可用音源"
+                            else -> "保存到服务器"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * 保存进度块：阶段文案 + 百分比进度条 + 取消。
+ *
+ * 下载/上传有总量时画确定性进度条；prepare/commit（服务端处理）无法量化，用转圈 + 文案。
+ */
+@Composable
+private fun SaveProgressBlock(
+    stage: ImportSaveStage,
+    done: Long,
+    total: Long?,
+    onCancel: () -> Unit,
+) {
+    val quantifiable = (stage == ImportSaveStage.DOWNLOADING || stage == ImportSaveStage.UPLOADING) &&
+        total != null && total > 0
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!quantifiable) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    color = AppPrimary,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = saveProgressText(stage, done, total),
+                color = AppPrimary,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            // 取消：中断下载/上传（临时文件由保存协程的 finally 清理）
             Button(
-                onClick = onSave,
-                enabled = hasAudio && !alreadyExists && !saving,
+                onClick = onCancel,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AppPrimary,
-                    disabledContainerColor = AppPrimary.copy(alpha = 0.35f),
+                    containerColor = AppSurface3,
+                    contentColor = AppMuted,
                 ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            ) {
-                if (saving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = Color.White,
-                        strokeWidth = 2.dp,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+            ) { Text("取消", style = MaterialTheme.typography.labelSmall) }
+        }
+        if (stage == ImportSaveStage.DOWNLOADING || stage == ImportSaveStage.UPLOADING) {
+            val totalForBar = total?.takeIf { it > 0 }
+            if (totalForBar != null) {
+                Spacer(Modifier.height(6.dp))
+                val fraction = (done.toFloat() / totalForBar.toFloat()).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(AppSurface3),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(50))
+                            .background(AppPrimary),
                     )
-                    Spacer(Modifier.width(8.dp))
                 }
-                Text(
-                    text = when {
-                        saving -> "下载中…"
-                        alreadyExists -> "曲库已有"
-                        audioState == AudioState.ERROR -> "音源繁忙"
-                        !hasAudio -> "无可用音源"
-                        else -> "保存到服务器"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                )
             }
         }
     }
@@ -774,11 +999,33 @@ private fun ImportCandidateRow(
 private fun durationText(durationMs: Long?): String =
     durationMs?.takeIf { it > 0 }?.let { formatDurationMs(it) } ?: "—"
 
-/** 字节数 → 约 X MB */
-private fun sizeText(bytes: Long?): String {
-    if (bytes == null || bytes <= 0L) return "未知大小"
+/** 字节 → "X.X MB"（预览大小与传输进度共用） */
+private fun formatMb(bytes: Long): String {
     val mb = bytes / 1048576.0
     return if (mb >= 0.1) String.format(java.util.Locale.US, "%.1f MB", mb) else "<0.1 MB"
+}
+
+private fun transferPercent(done: Long, total: Long): Int {
+    if (total <= 0L) return 0
+    return ((done.coerceAtMost(total) * 100) / total).toInt().coerceIn(0, 100)
+}
+
+/** 保存各阶段的进度文案（下载/上传给出百分比与实际字节数） */
+private fun saveProgressText(stage: ImportSaveStage, done: Long, total: Long?): String = when (stage) {
+    ImportSaveStage.PREPARING -> "准备中…（解析音源 + 生成上传地址）"
+    ImportSaveStage.DOWNLOADING -> if (total != null && total > 0) {
+        "下载中 ${transferPercent(done, total)}%（${formatMb(done)} / ${formatMb(total)}）"
+    } else {
+        "下载中 ${formatMb(done)}"
+    }
+    ImportSaveStage.UPLOADING -> if (total != null && total > 0) {
+        "上传中 ${transferPercent(done, total)}%（${formatMb(done)} / ${formatMb(total)}）"
+    } else {
+        "上传中…"
+    }
+    ImportSaveStage.COMMITTING -> "入库中…"
+    ImportSaveStage.LEGACY -> "服务端处理中…（旧版接口，约 10~40 秒）"
+    ImportSaveStage.IDLE -> ""
 }
 
 /**
