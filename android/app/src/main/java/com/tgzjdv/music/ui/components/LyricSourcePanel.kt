@@ -44,15 +44,17 @@ fun lyricSourceLabel(source: String): String = when (source) {
 }
 
 /**
- * 面板列表项：候选 + 预计算的标签/行数。
+ * 面板列表项：候选 + 预计算的标签/行数/逐字标记。
  *
- * 行数在「拿到接口响应时」算一次而不是在组合里算 —— 歌词文本可能几十 KB，
- * 放进 @Composable 里每次重组都数一遍会卡。
+ * 行数、「是否逐字」都在「拿到接口响应时」算一次而不是在组合里算 ——
+ * 歌词文本可能几十 KB，放进 @Composable 里每次重组都扫一遍会卡。
  */
 data class LyricCandidateUi(
     val candidate: LyricCandidate,
     val label: String,
     val lineCount: Int,
+    /** true = 逐字（Enhanced LRC），false = 逐行 */
+    val wordByWord: Boolean,
 )
 
 /**
@@ -164,6 +166,8 @@ private fun LyricCandidateRow(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SourceBadge(item.label)
+                Spacer(Modifier.width(4.dp))
+                TypeBadge(wordByWord = item.wordByWord)
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = item.candidate.title,
@@ -208,6 +212,21 @@ private fun SourceBadge(text: String) {
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(AppPrimary.copy(alpha = 0.16f))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    )
+}
+
+/** 「逐字 / 逐行」标签：逐字用主色，逐行用弱化色 */
+@Composable
+private fun TypeBadge(wordByWord: Boolean) {
+    val color = if (wordByWord) AppPrimary else AppMuted
+    Text(
+        text = if (wordByWord) "逐字" else "逐行",
+        color = color,
+        style = MaterialTheme.typography.labelSmall,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = if (wordByWord) 0.16f else 0.10f))
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )
 }

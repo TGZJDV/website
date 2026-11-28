@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,9 +61,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -70,6 +74,7 @@ import com.tgzjdv.music.data.ApiClient
 import com.tgzjdv.music.data.LyricCandidate
 import com.tgzjdv.music.playback.LrcLine
 import com.tgzjdv.music.playback.LrcParser
+import com.tgzjdv.music.playback.LyricParseCache
 import com.tgzjdv.music.playback.PlayerManager
 import com.tgzjdv.music.playback.SleepTimerStore
 import com.tgzjdv.music.session.AppSession
@@ -91,6 +96,7 @@ import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalGlassBackdrop
 import com.tgzjdv.music.util.formatDurationMs
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
@@ -160,14 +166,14 @@ fun NowPlayingScreen(
         // 先把缓存歌词铺上，避免每次进播放页都空一下
         val cached = ApiClient.cachedLyrics(id)
         if (cached != null) {
-            lyrics = LrcParser.parse(cached)
+            lyrics = LyricParseCache.parse("lyrics:$id", cached)
             lyricsLoading = false
         } else {
             lyrics = emptyList()
             lyricsLoading = true
         }
         runCatching { ApiClient.lyrics(id) }
-            .onSuccess { lyrics = LrcParser.parse(it) }
+            .onSuccess { lyrics = LyricParseCache.parse("lyrics:$id", it) }
         lyricsLoading = false
         if (user != null) {
             // 拉到真实收藏状态后写回元数据（随身听与 App 界面都据此刷新）
@@ -210,6 +216,12 @@ fun NowPlayingScreen(
                             label = lyricSourceLabel(candidate.source),
                             // 行数只数一次：歌词文本可能几十 KB，别放进组合里反复算
                             lineCount = candidate.lrc.count { it == '\n' } + 1,
+                            // 逐字标记：优先读服务端 type；旧后端没有该字段时按文本自判
+                            wordByWord = when (candidate.type) {
+                                "word" -> true
+                                "line" -> false
+                                else -> LrcParser.hasWordTags(candidate.lrc)
+                            },
                         )
                     }
                     if (res.candidates.isEmpty()) lyricCandidatesError = "没有可用的歌词来源"
@@ -221,7 +233,8 @@ fun NowPlayingScreen(
 
     /** 点选候选 → 进入预览（只改本地 state，不写服务器） */
     fun previewLyric(candidate: LyricCandidate) {
-        val parsed = LrcParser.parse(candidate.lrc)
+        // 解析结果按候选 id 缓存：预览里反复重组（进度每 500ms 刷新）不再重新 parse
+        val parsed = LyricParseCache.parse("candidate:${song.id}:${candidate.id}", candidate.lrc)
         lyricPreview = LyricPreviewState(
             candidateId = candidate.id,
             sourceLabel = lyricSourceLabel(candidate.source),
@@ -262,9 +275,27 @@ fun NowPlayingScreen(
     val displayTimed = lyricPreview?.timed ?: (lyrics.isNotEmpty() && LrcParser.isTimed(lyrics))
     val lineIndex = if (displayTimed) LrcParser.currentIndex(displayLines, state.positionMs) else -1
 
-    LaunchedEffect(lineIndex) {
+    // 手动滚动歌词后暂停自动跟随，4 秒无操作再恢复（用 DragInteraction 区分「用户拖动」和程序滚动）
+    var followPaused by remember { mutableStateOf(false) }
+    var pauseTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                followPaused = true
+                pauseTick++
+            }
+        }
+    }
+    LaunchedEffect(pauseTick) {
+        if (followPaused) {
+            delay(4000)
+            followPaused = false
+        }
+    }
+
+    LaunchedEffect(lineIndex, followPaused, displayTimed) {
         // +1：LazyColumn 第一项是顶部 40dp 占位
-        if (lineIndex >= 0 && displayTimed) {
+        if (!followPaused && lineIndex >= 0 && displayTimed) {
             runCatching { listState.animateScrollToItem(lineIndex + 1) }
         }
     }
@@ -400,17 +431,10 @@ fun NowPlayingScreen(
                 ) {
                     item { Spacer(Modifier.height(40.dp)) }
                     items(displayLines.size) { i ->
-                        val line = displayLines[i]
-                        val active = i == lineIndex
-                        Text(
-                            text = line.text.ifBlank { "♪" },
-                            color = if (active) AppText else AppMuted,
-                            style = if (active) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp, horizontal = 8.dp),
+                        LyricLineItem(
+                            line = displayLines[i],
+                            active = i == lineIndex,
+                            positionMs = state.positionMs,
                         )
                     }
                     // 预览截断提示（歌词可能上千行，只渲染前 500 行）
@@ -428,6 +452,21 @@ fun NowPlayingScreen(
                     }
                     item { Spacer(Modifier.height(40.dp)) }
                 }
+            }
+
+            // 手动滚动后暂停跟随的提示（4 秒后自动恢复）
+            if (followPaused && displayTimed) {
+                Text(
+                    text = "已暂停跟随 · 4 秒后恢复",
+                    color = AppMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(AppSurface3)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                )
             }
 
             // 歌词区顶部：左侧预览提示条（预览中才出现）+ 右侧「切换歌词」入口
@@ -586,6 +625,60 @@ fun NowPlayingScreen(
             }
         }
         }
+    }
+}
+
+/**
+ * 一行歌词。
+ *
+ * - 当前行放大加粗、上下行弱化（同时至少能看到 上一行/当前行/下一行）；
+ * - 长行最多两行换行（不再用单行省略号一刀切），行高自适应；
+ * - 逐字行（Enhanced LRC）在当前行做卡拉OK高亮：已唱完的字用主色加粗。
+ */
+@Composable
+private fun LyricLineItem(
+    line: LrcLine,
+    active: Boolean,
+    positionMs: Long,
+) {
+    val verticalPadding = if (active) 6.dp else 3.dp
+    if (active && line.words.isNotEmpty() && line.text.isNotEmpty()) {
+        val sung = LrcParser.sungCharCount(line, positionMs)
+        val annotated = remember(line.text, sung) {
+            buildAnnotatedString {
+                if (sung > 0) {
+                    withStyle(SpanStyle(color = AppPrimary, fontWeight = FontWeight.Bold)) {
+                        append(line.text.take(sung))
+                    }
+                }
+                if (sung < line.text.length) append(line.text.drop(sung))
+            }
+        }
+        Text(
+            text = annotated,
+            color = AppText,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = verticalPadding, horizontal = 8.dp),
+        )
+    } else {
+        Text(
+            text = line.text.ifBlank { "♪" },
+            color = if (active) AppText else AppMuted.copy(alpha = 0.55f),
+            style = if (active) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = verticalPadding, horizontal = 8.dp),
+        )
     }
 }
 

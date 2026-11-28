@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,9 +54,15 @@ fun GenreScreen(
     initialGenre: String?,
     onSongDetail: (Int) -> Unit,
 ) {
-    var genres by remember { mutableStateOf<List<GenreCount>>(emptyList()) }
-    var selected by remember { mutableStateOf(initialGenre.orEmpty()) }
-    var songs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var genres by remember { mutableStateOf(ApiClient.cachedGenres()?.genres ?: emptyList()) }
+    // 选中的分类用 rememberSaveable：切 tab/重建后保留（滚动位置由 LazyListState 自己保存）
+    var selected by rememberSaveable { mutableStateOf(initialGenre.orEmpty()) }
+    // 先铺当前分类的缓存，再后台刷新；避免切回「分类」tab 闪白
+    var songs by remember {
+        mutableStateOf(
+            if (selected.isBlank()) emptyList() else ApiClient.cachedSongs(genre = selected, limit = 50)?.songs ?: emptyList()
+        )
+    }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val playerState by PlayerManager.state.collectAsState()
@@ -69,7 +76,8 @@ fun GenreScreen(
             songs = emptyList()
             return@LaunchedEffect
         }
-        loading = true
+        // 已有缓存数据时静默刷新，不显示 loading（否则列表会闪一下）
+        loading = songs.isEmpty()
         runCatching { ApiClient.listSongs(genre = selected, limit = 50) }
             .onSuccess { songs = it.songs; error = null }
             .onFailure { error = it.message }

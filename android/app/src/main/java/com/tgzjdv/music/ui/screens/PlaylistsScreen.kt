@@ -63,8 +63,9 @@ fun PlaylistsScreen(
     onLogin: () -> Unit,
 ) {
     val user by AppSession.user.collectAsState()
-    var playlists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    // 先铺缓存（60s 有效），切回「歌单」tab 不闪白；再后台静默刷新
+    var playlists by remember { mutableStateOf(ApiClient.cachedPlaylists()?.playlists ?: emptyList()) }
+    var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
@@ -74,10 +75,12 @@ fun PlaylistsScreen(
 
     LaunchedEffect(user?.id, reloadKey) {
         if (user == null) {
+            playlists = emptyList()
             loading = false
             return@LaunchedEffect
         }
-        loading = true
+        // 已有缓存时静默刷新（不显示 loading，列表不闪）
+        loading = playlists.isEmpty()
         runCatching { ApiClient.myPlaylists() }
             .onSuccess { playlists = it.playlists; error = null }
             .onFailure { error = it.message }

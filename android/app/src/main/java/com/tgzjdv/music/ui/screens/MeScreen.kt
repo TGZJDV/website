@@ -92,10 +92,20 @@ fun MeScreen(
 ) {
     val user by AppSession.user.collectAsState()
     val navStyle by NavStyleStore.style.collectAsState()
-    var uploaded by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var favorites by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var playlists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    // 首屏先铺缓存（上传列表在 /songs 首页缓存里过滤，收藏/歌单各有自己的缓存在），
+    // 切回「我的」tab 不闪白、不重置滚动
+    var uploaded by remember {
+        mutableStateOf(
+            ApiClient.cachedSongs(limit = 50)?.songs
+                ?.filter { it.uploaderId == (user?.id ?: -1) }
+                ?: emptyList()
+        )
+    }
+    var favorites by remember { mutableStateOf(ApiClient.cachedFavorites()?.songs ?: emptyList()) }
+    var playlists by remember { mutableStateOf(ApiClient.cachedPlaylists()?.playlists ?: emptyList()) }
+    var loading by remember {
+        mutableStateOf(uploaded.isEmpty() && favorites.isEmpty() && playlists.isEmpty())
+    }
     var tab by remember { mutableStateOf(0) } // 0=上传 1=收藏
     var message by remember { mutableStateOf<String?>(null) }
     // 删除歌曲/退出登录都需要二次确认（不可恢复 / 会清会话）
@@ -108,7 +118,8 @@ fun MeScreen(
     fun load() {
         val u = user ?: return
         scope.launch {
-            loading = true
+            // 有缓存时后台静默刷新：不显示 loading，列表不闪、滚动位置不丢
+            loading = uploaded.isEmpty() && favorites.isEmpty() && playlists.isEmpty()
             runCatching {
                 Triple(
                     ApiClient.listSongs(limit = 50),

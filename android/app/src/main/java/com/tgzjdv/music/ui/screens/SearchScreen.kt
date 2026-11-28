@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,11 +49,14 @@ import kotlinx.coroutines.launch
 /** 搜索页 */
 @Composable
 fun SearchScreen(onSongDetail: (Int) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    var songs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    // 搜索词用 rememberSaveable：切 tab/重建页面后还能保留（配合 navigateToTab 的 saveState/restoreState）
+    var query by rememberSaveable { mutableStateOf("") }
+    // 首屏先铺缓存：切回「搜索」tab 不闪白、不重置滚动
+    val cachedFirstPage = remember { ApiClient.cachedSongs(limit = 50) }
+    var songs by remember { mutableStateOf(cachedFirstPage?.songs ?: emptyList()) }
+    var loading by remember { mutableStateOf(cachedFirstPage == null) }
     var searched by remember { mutableStateOf(false) }
-    var total by remember { mutableStateOf(0) }
+    var total by remember { mutableStateOf(cachedFirstPage?.total ?: 0) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val playerState by PlayerManager.state.collectAsState()
@@ -63,7 +67,8 @@ fun SearchScreen(onSongDetail: (Int) -> Unit) {
             if (kw.isEmpty()) {
                 // 「全部歌曲」：不能用单页（后端 limit 上限 50，只取一页就只显示 50 首），
                 // 必须自动翻页取完，否则列表永远只有第一页
-                loading = true
+                // 已有列表时不显示 loading（后台静默刷新，避免切 tab 闪白）
+                loading = songs.isEmpty()
                 runCatching {
                     ApiClient.listAllSongs { pageSongs, totalCount ->
                         songs = pageSongs
@@ -75,7 +80,7 @@ fun SearchScreen(onSongDetail: (Int) -> Unit) {
                 loading = false
                 return@launch
             }
-            loading = true
+            loading = songs.isEmpty()
             runCatching {
                 ApiClient.listAllSongs(q = kw) { pageSongs, totalCount ->
                     songs = pageSongs
@@ -89,7 +94,8 @@ fun SearchScreen(onSongDetail: (Int) -> Unit) {
         }
     }
 
-    LaunchedEffect(Unit) { search("") }
+    // 首次进入/切回本 tab：按保存的搜索词刷新（有缓存则先渲染缓存，再静默更新）
+    LaunchedEffect(Unit) { search(query) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         OutlinedTextField(

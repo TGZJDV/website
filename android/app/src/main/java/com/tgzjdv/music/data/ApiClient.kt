@@ -462,6 +462,10 @@ object ApiClient {
 
     fun cachedFavorites(): SongListResponse? = cacheDecode("/songs/favorites", SongListResponse.serializer())
 
+    /** 我的歌单缓存（60s 有效）：切回「歌单」tab 先渲染再后台刷新，不闪白 */
+    fun cachedPlaylists(): PlaylistListResponse? =
+        cacheDecode("/playlists/mine", PlaylistListResponse.serializer())
+
     fun cachedLyrics(songId: Int): String? = DataCache.peek("/songs/$songId/lyrics")
 
     suspend fun songDetail(id: Int): SongDetailResponse = getDecoded("/songs/$id", SongDetailResponse.serializer())

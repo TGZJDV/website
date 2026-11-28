@@ -296,6 +296,8 @@ data class LyricCurrent(
  * 一条歌词候选。
  *
  * @param source embedded（音频内嵌）/ netease / netease-translation / stored（当前使用）
+ * @param type "word"（逐字 Enhanced LRC）/ "line"（逐行）；旧后端没有该字段时为 null，
+ *             客户端按歌词文本里是否含 `<数字:数字` 自判
  * @param synced 歌词是否带 [mm:ss] 时间轴
  */
 @Serializable
@@ -306,6 +308,7 @@ data class LyricCandidate(
     val subtitle: String? = null,
     val lrc: String = "",
     val synced: Boolean = false,
+    val type: String? = null,
 )
 
 @Serializable

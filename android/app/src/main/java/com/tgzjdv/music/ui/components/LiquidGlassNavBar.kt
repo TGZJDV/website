@@ -92,15 +92,23 @@ fun navDestIndex(currentRoute: String?): Int = appNavDests.indexOfFirst { dest -
 /**
  * 点底栏统一回到该 tab 的根页面。
  *
- * ⚠️ 回 HOME 时必须 `inclusive = true`：
- * `popUpTo(HOME)` 之后栈顶**已经**是 HOME，紧接着再 `navigate(HOME) + launchSingleTop`
- * 会被 NavController 当成「栈顶已是同一个目的地」而整体忽略 ——
- * 表现就是「别的 tab 都能切，唯独切不回主页」。
+ * 关键点：
+ * - `saveState = true` + `restoreState = true`：切 tab 时把上一个 tab 的返回栈状态
+ *   （含 LazyListState 的滚动位置等 rememberSaveable 值）存下来，切回来时恢复，
+ *   不会重新构建页面、也不丢滚动位置。
+ * - ⚠️ 回 HOME 时仍需 `inclusive = true`：
+ *   `popUpTo(HOME)` 之后栈顶**已经**是 HOME，紧接着再 `navigate(HOME) + launchSingleTop`
+ *   会被 NavController 当成「栈顶已是同一个目的地」而整体忽略 ——
+ *   表现就是「别的 tab 都能切，唯独切不回主页」。
  */
 fun navigateToTab(nav: NavHostController, route: String) {
     nav.navigate(route) {
-        popUpTo(Routes.HOME) { inclusive = (route == Routes.HOME) }
+        popUpTo(Routes.HOME) {
+            saveState = true
+            inclusive = (route == Routes.HOME)
+        }
         launchSingleTop = true
+        restoreState = true
     }
 }
 
