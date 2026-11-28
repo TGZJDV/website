@@ -351,7 +351,9 @@ data class ImportPreviewRequest(
 /**
  * 预览结果：取音源直链 + 是否已在曲库（不落库）。
  *
- * @param audioUrl 为 null = 无可用音源（VIP/版权限制），客户端要禁用保存
+ * @param audioUrl 非 null = 有可用音源；null 时结合 [audioStatus] 判断是「无版权」还是「服务故障」
+ * @param audioStatus 音源三态：ok / unavailable / error；旧版后端无此字段 → null（按 audioUrl 兜底判断）
+ * @param audioError audioStatus=error 时的可读原因（如「音源服务繁忙，请稍后重试」）
  * @param existingSongId 非 null = 曲库已有同名歌曲，也要禁用保存
  */
 @Serializable
@@ -368,6 +370,8 @@ data class ImportPreviewResponse(
     val br: Int? = null,
     val sizeBytes: Long? = null,
     val existingSongId: Int? = null,
+    val audioStatus: String? = null,
+    val audioError: String? = null,
 )
 
 @Serializable

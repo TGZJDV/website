@@ -1,27 +1,43 @@
 // ============================================================
-// 联网导入音源：GDStudio 公共实例封装
-//   https://music-api.gdstudio.xyz/api.php
+// 联网导入音源：GDStudio 主源 + Meting 镜像兜底
+//   · GDStudio: https://music-api.gdstudio.xyz/api.php
+//   · Meting  : https://api.injahow.cn/meting/（只支持 type=url/song/pic/lyric，不支持 search）
 //
-// 实测可用（无需 key）：
-//   · 搜索：?types=search&source=netease&name=<kw>&count=20&pages=1
+// 实测事实：
+//   · GDStudio 搜索：?types=search&source=netease&name=<kw>&count=20&pages=1
 //     → 200 JSON 数组 [{ id, name, artist:[...], album, pic_id, url_id, lyric_id, source }]
-//       注意 id / url_id / lyric_id 都是**数字字符串**（网易云 song id）
-//   · 取音源：?types=url&source=netease&id=<url_id>&br=320
+//       id / url_id / lyric_id 都是数字字符串（网易云 song id）
+//   · GDStudio 取音源：?types=url&source=netease&id=<url_id>&br=320
 //     → { url, br, size }；VIP / 无版权歌曲返回 url:"" br:0 size:0
+//     ⚠️ 会随机间歇性 503（同参数几十秒内时好时坏），所以必须重试 + 多参数回落
+//   · Meting 取音源：?server=netease&type=url&id=<id> → 302，Location 即真实 mp3 直链
 //
-// 可靠性约定：
-//   · 每个外部请求 8~15s 超时；
-//   · 搜索 / 取 URL 失败抛 MusicSourceUnavailableError（路由层转 502 可读文案）；
-//   · 音频下载失败/超限用结果对象返回，不抛异常；
-//   · 时长估算纯手写 MP3 头解析（CBR / Xing-VBR），不引入任何依赖。
+// 可靠性设计：
+//   · fetchAudioUrl 返回三态：ok / unavailable（上游明确无音源）/ error（服务故障）；
+//   · 尝试链：GD br=320 → GD 不带 br → GD br=128 → Meting，每步 200~300ms 退避，最多 2 轮；
+//   · 单次尝试 2s 超时，整体预算约 9.5s；
+//   · 模块级短缓存（Workers 单实例内存）：音源 url 4 分钟、搜索结果 5 分钟。
 // ============================================================
 import { neteaseSongDetail } from './netease';
 
 const GD_BASE = 'https://music-api.gdstudio.xyz/api.php';
+const METING_BASE = 'https://api.injahow.cn/meting/';
 const DEFAULT_TIMEOUT_MS = 12000;
 const AUDIO_TIMEOUT_MS = 15000;
 /** 单个音频上限 100MB（与现有上传上限一致） */
 export const MAX_AUDIO_BYTES = 100 * 1024 * 1024;
+
+/** 音源取址：单次尝试超时 / 整体预算 / 重试退避 */
+const URL_ATTEMPT_TIMEOUT_MS = 2000;
+const URL_TOTAL_BUDGET_MS = 9500;
+const SEARCH_ATTEMPT_TIMEOUT_MS = 4000;
+const SEARCH_TOTAL_BUDGET_MS = 12000;
+const RETRY_BACKOFF_MS = 250;
+
+/** 短缓存 TTL */
+const URL_CACHE_TTL_MS = 4 * 60 * 1000;
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 500;
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -44,12 +60,16 @@ export type ImportCandidate = {
   coverUrl: string | null;
 };
 
-/** 音源地址（url 为空 = VIP/无版权） */
-export type MusicSourceAudioUrl = {
-  url: string | null;
-  br: number | null;
-  sizeBytes: number | null;
-};
+/**
+ * 音源取址结果（三态，**不要**再把服务故障伪装成「无音源」）：
+ *   ok          —— 拿到直链
+ *   unavailable —— 上游明确表示没有音源（VIP / 无版权）
+ *   error       —— 超时 / 503 / 解析失败等服务故障（可重试）
+ */
+export type AudioUrlResult =
+  | { status: 'ok'; url: string; br: number | null; sizeBytes: number | null }
+  | { status: 'unavailable' }
+  | { status: 'error'; reason: string };
 
 /** 音频下载结果（不抛异常） */
 export type AudioDownloadResult =
@@ -109,6 +129,144 @@ async function fetchGdJson(url: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise
   }
 }
 
+// ---------- 短缓存（模块级，Workers 单实例内存即可） ----------
+
+type CacheEntry<T> = { value: T; expiresAt: number };
+
+const urlCache = new Map<string, CacheEntry<AudioUrlResult>>();
+const searchCache = new Map<string, CacheEntry<ImportCandidate[]>>();
+
+function cacheGet<T>(cache: Map<string, CacheEntry<T>>, key: string): T | null {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function cacheSet<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T, ttlMs: number): void {
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    // 简单淘汰：按插入顺序删掉最早的一批，避免内存无限增长
+    const dropCount = Math.ceil(MAX_CACHE_ENTRIES / 5);
+    let removed = 0;
+    for (const existingKey of cache.keys()) {
+      cache.delete(existingKey);
+      if (++removed >= dropCount) break;
+    }
+  }
+  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+}
+
+/** 带超时的 fetch（超时只管到响应头，body 由调用方读取） */
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(200, timeoutMs));
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------- 单次取音源尝试 ----------
+
+type AudioAttempt =
+  | { kind: 'ok'; url: string; br: number | null; sizeBytes: number | null }
+  | { kind: 'unavailable' }
+  | { kind: 'error'; reason: string };
+
+/** GDStudio 单次尝试（url 为空 = 上游明确无音源；503/超时 = 服务故障） */
+async function tryGdAudioUrl(
+  sourceId: number,
+  source: string,
+  br: number | null,
+  timeoutMs: number
+): Promise<AudioAttempt> {
+  const brPart = br !== null ? `&br=${br}` : '';
+  const url = `${GD_BASE}?types=url&source=${encodeURIComponent(source)}&id=${sourceId}${brPart}`;
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json, text/plain, */*' },
+        redirect: 'follow',
+      },
+      timeoutMs
+    );
+    if (!res.ok) return { kind: 'error', reason: `GDStudio HTTP ${res.status}` };
+    const data: unknown = await res.json().catch(() => null);
+    const record = Array.isArray(data) ? asRecord(data[0]) : asRecord(data);
+    if (!record) return { kind: 'error', reason: 'GDStudio 返回内容无法解析' };
+    const rawUrl = asString(record.url);
+    // 上游**明确**返回空 url：VIP / 无版权（不能当服务故障）
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return { kind: 'unavailable' };
+    const parsedBr = asNumber(record.br);
+    const parsedSize = asNumber(record.size);
+    return {
+      kind: 'ok',
+      url: rawUrl,
+      br: parsedBr !== null && parsedBr > 0 ? parsedBr : br,
+      sizeBytes: parsedSize !== null && parsedSize > 0 ? parsedSize : null,
+    };
+  } catch (err) {
+    return { kind: 'error', reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Meting 镜像兜底：302 → Location 即真实 mp3 直链 */
+async function tryMetingAudioUrl(
+  sourceId: number,
+  source: string,
+  timeoutMs: number
+): Promise<AudioAttempt> {
+  const metingUrl = `${METING_BASE}?server=${encodeURIComponent(source)}&type=url&id=${sourceId}`;
+  try {
+    // 先试 redirect:'manual' 读 Location（某些运行时会返回 opaque-redirect，读不到再走 HEAD）
+    const res = await fetchWithTimeout(
+      metingUrl,
+      { headers: { 'User-Agent': BROWSER_UA, Accept: '*/*' }, redirect: 'manual' },
+      timeoutMs
+    );
+    const location = res.headers.get('location');
+    if (location && /^https?:\/\//i.test(location)) {
+      return { kind: 'ok', url: location, br: null, sizeBytes: null };
+    }
+    if (res.status === 200) {
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (contentType.startsWith('audio/') || contentType.includes('octet-stream')) {
+        return { kind: 'ok', url: metingUrl, br: null, sizeBytes: null };
+      }
+      return { kind: 'error', reason: 'Meting 返回非音频内容' };
+    }
+    if (res.status === 404 || res.status === 403) return { kind: 'unavailable' };
+
+    // 兜底：HEAD 跟随重定向后 response.url 就是最终直链
+    const head = await fetchWithTimeout(
+      metingUrl,
+      { method: 'HEAD', headers: { 'User-Agent': BROWSER_UA, Accept: '*/*' }, redirect: 'follow' },
+      timeoutMs
+    );
+    if (head.ok) {
+      const finalUrl = head.url && /^https?:\/\//i.test(head.url) ? head.url : metingUrl;
+      return { kind: 'ok', url: finalUrl, br: null, sizeBytes: null };
+    }
+    if (head.status === 404 || head.status === 403) return { kind: 'unavailable' };
+    return { kind: 'error', reason: `Meting HTTP ${head.status}` };
+  } catch (err) {
+    return { kind: 'error', reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /**
  * 搜索（目前只支持网易云：sourceId 必须是数字，joox 等的 id 是字符串无法满足契约）。
  * 候选的封面 / 时长用现有 neteaseSongDetail 批量补齐（失败只降级为 null，不影响搜索）。
@@ -122,12 +280,38 @@ export async function searchMusicSource(
   const kw = keyword.trim();
   if (!kw) return [];
 
+  const pageNum = Math.max(1, Math.trunc(page));
+  const cacheKey = `search:${source}:${kw.toLowerCase()}:${pageNum}:${count}`;
+  const cached = cacheGet(searchCache, cacheKey);
+  if (cached) return cached.map((item) => ({ ...item }));
+
   const url =
     `${GD_BASE}?types=search&source=${encodeURIComponent(source)}` +
-    `&name=${encodeURIComponent(kw)}&count=${count}&pages=${Math.max(1, Math.trunc(page))}`;
-  const data = await fetchGdJson(url);
-  const items = Array.isArray(data) ? data : [];
+    `&name=${encodeURIComponent(kw)}&count=${count}&pages=${pageNum}`;
 
+  // 搜索接口同样会间歇 503（实测高峰期可连续 6 次 503）：
+  // 在整体预算内最多尝试 8 次，退避 250~500ms（lead 要求至少重试 2 次）
+  const deadline = Date.now() + SEARCH_TOTAL_BUDGET_MS;
+  let data: unknown = null;
+  let lastError = '';
+  for (let attempt = 0; attempt < 8; attempt++) {
+    if (Date.now() >= deadline) break;
+    try {
+      data = await fetchGdJson(url, Math.min(SEARCH_ATTEMPT_TIMEOUT_MS, deadline - Date.now()));
+      break;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      console.error(`音源搜索第 ${attempt + 1} 次失败:`, lastError);
+      if (Date.now() + RETRY_BACKOFF_MS < deadline) {
+        await sleep(Math.min(500, RETRY_BACKOFF_MS * (attempt + 1)));
+      }
+    }
+  }
+  if (data === null) {
+    throw new MusicSourceUnavailableError(lastError || '音源搜索多次重试后仍失败');
+  }
+
+  const items = Array.isArray(data) ? data : [];
   const candidates: ImportCandidate[] = [];
   for (const raw of items.slice(0, count)) {
     const item = asRecord(raw);
@@ -144,7 +328,10 @@ export async function searchMusicSource(
       coverUrl: null,
     });
   }
-  if (candidates.length === 0) return candidates;
+  if (candidates.length === 0) {
+    cacheSet(searchCache, cacheKey, candidates, SEARCH_CACHE_TTL_MS);
+    return candidates;
+  }
 
   // 尽力补齐封面 + 时长（网易云详情；失败静默降级）
   if (source === 'netease') {
@@ -165,28 +352,97 @@ export async function searchMusicSource(
       console.error('导入候选封面/时长补齐失败（忽略）:', err);
     }
   }
-  return candidates;
+
+  cacheSet(searchCache, cacheKey, candidates, SEARCH_CACHE_TTL_MS);
+  return candidates.map((item) => ({ ...item }));
 }
 
-/** 取音源地址；url 为空表示 VIP / 无版权 */
-export async function fetchAudioUrl(
-  sourceId: number,
-  source = 'netease',
-  br = 320
-): Promise<MusicSourceAudioUrl> {
-  const url = `${GD_BASE}?types=url&source=${encodeURIComponent(source)}&id=${sourceId}&br=${br}`;
-  const data = await fetchGdJson(url);
-  const record = Array.isArray(data) ? asRecord(data[0]) : asRecord(data);
-  if (!record) return { url: null, br: null, sizeBytes: null };
+/**
+ * 取音源地址（**三态**，成功/明确无音源写 4 分钟短缓存，服务故障不缓存）。
+ *
+ * 尝试链（每步之间 200~300ms 退避，最多 2 轮，整体预算约 9.5s）：
+ *   a) GDStudio br=320 → b) GDStudio 不带 br → c) GDStudio br=128 → d) Meting 镜像
+ *
+ * 判定：
+ *   · GD 三种参数都没报错、且都明确返回空 url → unavailable（真·VIP/无版权）
+ *   · GD 有超时/503/解析失败 → error（服务故障，可重试）
+ *   · GD 全空（无故障）但拿到了 Meting 的明确 404/403 → unavailable
+ */
+export async function fetchAudioUrl(sourceId: number, source = 'netease'): Promise<AudioUrlResult> {
+  const cacheKey = `url:${source}:${sourceId}`;
+  const cached = cacheGet(urlCache, cacheKey);
+  if (cached) return cached;
 
-  const rawUrl = asString(record.url);
-  const parsedBr = asNumber(record.br);
-  const parsedSize = asNumber(record.size);
-  return {
-    url: rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : null,
-    br: parsedBr !== null && parsedBr > 0 ? parsedBr : null,
-    sizeBytes: parsedSize !== null && parsedSize > 0 ? parsedSize : null,
+  const deadline = Date.now() + URL_TOTAL_BUDGET_MS;
+  const gdBitrates: Array<number | null> = [320, null, 128];
+  let gdExplicitUnavailable = 0;
+  let gdErrors = 0;
+  let metingExplicitUnavailable = 0;
+  let metingErrors = 0;
+  let lastError = '';
+
+  const timeoutForAttempt = (): number => Math.min(URL_ATTEMPT_TIMEOUT_MS, deadline - Date.now());
+
+  const acceptOk = (attempt: Extract<AudioAttempt, { kind: 'ok' }>): AudioUrlResult => {
+    const result: AudioUrlResult = {
+      status: 'ok',
+      url: attempt.url,
+      br: attempt.br,
+      sizeBytes: attempt.sizeBytes,
+    };
+    cacheSet(urlCache, cacheKey, result, URL_CACHE_TTL_MS);
+    return result;
   };
+
+  for (let round = 0; round < 2; round++) {
+    // a) b) c) GDStudio 三种参数组合
+    for (const br of gdBitrates) {
+      if (Date.now() >= deadline) break;
+      const attempt = await tryGdAudioUrl(sourceId, source, br, timeoutForAttempt());
+      if (attempt.kind === 'ok') return acceptOk(attempt);
+      if (attempt.kind === 'unavailable') gdExplicitUnavailable += 1;
+      else {
+        gdErrors += 1;
+        lastError = attempt.reason;
+      }
+      await sleep(RETRY_BACKOFF_MS);
+    }
+
+    // d) Meting 镜像兜底
+    if (Date.now() < deadline) {
+      const attempt = await tryMetingAudioUrl(sourceId, source, timeoutForAttempt());
+      if (attempt.kind === 'ok') return acceptOk(attempt);
+      if (attempt.kind === 'unavailable') metingExplicitUnavailable += 1;
+      else {
+        metingErrors += 1;
+        lastError = attempt.reason;
+      }
+      await sleep(RETRY_BACKOFF_MS);
+    }
+  }
+
+  let result: AudioUrlResult;
+  if (gdErrors === 0 && gdExplicitUnavailable > 0) {
+    // 主源（GDStudio）明确说没有音源，且没有任何服务故障 → 真·VIP/无版权
+    result = { status: 'unavailable' };
+  } else if (gdErrors > 0) {
+    // 主源出现超时/503/解析失败 → 服务故障（宁可让客户端重试，也不要谎报无版权）
+    result = { status: 'error', reason: lastError || '主源服务异常' };
+  } else if (metingExplicitUnavailable > 0) {
+    result = { status: 'unavailable' };
+  } else {
+    result = {
+      status: 'error',
+      reason:
+        lastError ||
+        (metingErrors > 0 ? '备用源服务异常' : '多次尝试后仍未取到音源'),
+    };
+  }
+
+  if (result.status === 'unavailable') {
+    cacheSet(urlCache, cacheKey, result, URL_CACHE_TTL_MS);
+  }
+  return result;
 }
 
 /**

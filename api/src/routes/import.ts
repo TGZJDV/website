@@ -106,7 +106,7 @@ app.get('/search', authRequired, requireAdmin, async (c) => {
     return c.json({ success: true, source, query: q, candidates });
   } catch (err) {
     console.error('音源搜索失败:', err);
-    return c.json({ error: '音源搜索服务不可用，请稍后再试' }, 502);
+    return c.json({ error: '音源搜索服务繁忙，请稍后重试' }, 502);
   }
 });
 
@@ -139,17 +139,23 @@ app.post(
     const artist = detail.artist.trim();
     if (!title) return c.json({ error: '无法获取歌曲标题，请稍后再试' }, 502);
 
-    // 音源不可用（VIP / 无版权 / 音源服务临时故障）→ audioUrl:null，客户端据此禁用保存
+    // 音源三态：ok / unavailable（真·VIP 无版权）/ error（服务故障，客户端可重试）
+    // 注意：error 时 HTTP 仍返回 200（预览要能展示元数据），用 audioStatus/audioError 区分
     let audioUrl: string | null = null;
     let br: number | null = null;
     let sizeBytes: number | null = null;
-    try {
-      const audio = await fetchAudioUrl(body.sourceId, source);
+    let audioStatus: 'ok' | 'unavailable' | 'error' = 'error';
+    let audioError: string | null = null;
+
+    const audio = await fetchAudioUrl(body.sourceId, source);
+    audioStatus = audio.status;
+    if (audio.status === 'ok') {
       audioUrl = audio.url;
       br = audio.br;
       sizeBytes = audio.sizeBytes;
-    } catch (err) {
-      console.error('预览取音源失败（降级为无音源）:', err);
+    } else if (audio.status === 'error') {
+      audioError = '音源服务繁忙，请稍后重试';
+      console.error('预览取音源失败:', audio.reason);
     }
 
     const existing = await c.env.DB.prepare('SELECT id FROM songs WHERE title = ? AND artist = ?')
@@ -166,6 +172,8 @@ app.post(
       durationMs: detail.durationMs,
       coverUrl: detail.coverUrl,
       audioUrl,
+      audioStatus,
+      audioError,
       br,
       sizeBytes,
       existingSongId: existing ? Number(existing.id) : null,
@@ -211,16 +219,14 @@ app.post(
       .first<{ id: number }>();
     if (dup) return c.json({ error: '曲库中已有同名歌曲' }, 409);
 
-    // a) 取音源
-    let audioInfo;
-    try {
-      audioInfo = await fetchAudioUrl(body.sourceId, source);
-    } catch (err) {
-      console.error('取音源失败:', err);
-      return c.json({ error: '取音源失败，请稍后再试' }, 502);
-    }
-    if (!audioInfo.url) {
+    // a) 取音源（三态：ok / unavailable → 422 / error → 502）
+    const audioInfo = await fetchAudioUrl(body.sourceId, source);
+    if (audioInfo.status === 'unavailable') {
       return c.json({ error: '该歌曲没有可用音源（可能是 VIP 或版权限制）' }, 422);
+    }
+    if (audioInfo.status === 'error') {
+      console.error('取音源失败:', audioInfo.reason);
+      return c.json({ error: '音源服务繁忙，请稍后重试' }, 502);
     }
 
     // b) 下载音频（100MB 上限）

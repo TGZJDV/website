@@ -210,6 +210,9 @@ export interface ImportPreviewResult {
   durationMs: number | null;
   coverUrl: string | null;
   audioUrl: string | null;
+  /** 音源三态：ok / unavailable（真·VIP 无版权）/ error（服务繁忙，可重试） */
+  audioStatus: 'ok' | 'unavailable' | 'error';
+  audioError: string | null;
   br: number | null;
   sizeBytes: number | null;
   existingSongId: number | null;

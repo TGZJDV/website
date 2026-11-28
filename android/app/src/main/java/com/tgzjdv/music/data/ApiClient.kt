@@ -2,6 +2,7 @@ package com.tgzjdv.music.data
 
 import com.tgzjdv.music.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationStrategy
@@ -14,8 +15,17 @@ import okhttp3.logging.HttpLoggingInterceptor
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** API 调用异常（message 可直接展示给用户） */
+/** API 调用异常（message 可直接展示给用户；status == 0 表示网络层失败） */
 class ApiException(message: String, val status: Int = 0) : Exception(message)
+
+/** 网络层失败（断网/连接超时/DNS 失败）时给用户的可操作提示 */
+const val NETWORK_ERROR_MESSAGE = "网络连接失败，请检查网络或切换 WiFi / 移动数据后重试"
+
+/** 是否是网络层失败（连不上/超时），一般可以直接重试 */
+val ApiException.isNetworkFailure: Boolean get() = status == 0
+
+/** 是否是服务器繁忙（5xx），宜稍后重试 */
+val ApiException.isServerBusy: Boolean get() = status in 500..599
 
 @Serializable
 data class AdminUpdateResponse(val success: Boolean = true, val user: AdminUser)
@@ -69,7 +79,8 @@ object ApiClient {
         val response = try {
             http.newCall(request).execute()
         } catch (e: IOException) {
-            throw ApiException("网络连接失败，请检查网络后重试", 0)
+            // 统一的「可操作」网络提示：告诉用户下一步怎么做，而不是裸的「无法连接」
+            throw ApiException(NETWORK_ERROR_MESSAGE, 0)
         }
         response.use { res ->
             val text = res.body?.string().orEmpty()
@@ -77,19 +88,41 @@ object ApiClient {
                 val msg = runCatching {
                     AppJson.instance.decodeFromString(ErrorBody.serializer(), text).error
                 }.getOrNull()
-                throw ApiException(msg ?: "请求失败 (${res.code})", res.code)
+                // 后端没给可读 error 时按状态码给兜底文案：5xx 说「服务器繁忙」，别让用户以为是自己操作错了
+                val fallback = if (res.code >= 500) {
+                    "服务器繁忙（HTTP ${res.code}），请稍后重试"
+                } else {
+                    "请求失败（HTTP ${res.code}）"
+                }
+                throw ApiException(msg ?: fallback, res.code)
             }
             text
         }
     }
 
+    /**
+     * 幂等请求自动重试一次（仅网络层失败时，间隔 500ms）。
+     *
+     * ⚠️ 只允许包 GET / 明确无副作用的查询（如 import preview）。
+     * 写操作（POST/PATCH/PUT/DELETE 里会改数据的）**绝不能**走这里 —— 重试可能导致重复入库/重复收藏。
+     */
+    private suspend fun <T> retryIdempotent(block: suspend () -> T): T {
+        return try {
+            block()
+        } catch (e: ApiException) {
+            if (e.status != 0) throw e
+            delay(500)
+            block()
+        }
+    }
+
     private suspend fun getRaw(path: String): String {
         val ttl = ttlFor(path)
-        if (ttl <= 0L) return exec(Request.Builder().url(BASE + path).get().build())
+        if (ttl <= 0L) return retryIdempotent { exec(Request.Builder().url(BASE + path).get().build()) }
         val now = System.currentTimeMillis()
         DataCache.get(path)?.let { (text, at) -> if (now - at < ttl) return text }
         return try {
-            val text = exec(Request.Builder().url(BASE + path).get().build())
+            val text = retryIdempotent { exec(Request.Builder().url(BASE + path).get().build()) }
             DataCache.put(path, text, now)
             text
         } catch (e: Exception) {
@@ -158,10 +191,18 @@ object ApiClient {
                         .build()
                 ).execute()
             } catch (e: IOException) {
-                throw ApiException("上传到存储失败，请检查网络", 0)
+                // 与普通请求同一套可操作文案：告诉用户怎么办，而不是裸的「上传失败」
+                throw ApiException("文件上传失败：$NETWORK_ERROR_MESSAGE", 0)
             }
             res.use {
-                if (!it.isSuccessful) throw ApiException("上传到存储失败(${it.code})", it.code)
+                if (!it.isSuccessful) {
+                    val fallback = if (it.code >= 500) {
+                        "存储服务繁忙（HTTP ${it.code}），请稍后重试"
+                    } else {
+                        "文件上传失败（HTTP ${it.code}）"
+                    }
+                    throw ApiException(fallback, it.code)
+                }
             }
         }
 
@@ -403,7 +444,7 @@ object ApiClient {
 
     // ---------- 管理员：导入在线歌曲 ----------
 
-    /** 搜索在线音源候选（服务端代理音乐源 API，固定 20 条/页） */
+    /** 搜索在线音源候选（服务端代理音乐源 API，固定 20 条/页）。GET → 走幂等重试 */
     suspend fun adminImportSearch(q: String, source: String = "netease", page: Int = 1): ImportSearchResponse {
         val params = buildList {
             add("q=" + urlEncode(q))
@@ -413,13 +454,18 @@ object ApiClient {
         return getDecoded("/admin/import/search?" + params.joinToString("&"), ImportSearchResponse.serializer())
     }
 
-    /** 预览：取音源直链 + 是否已在曲库（不落库） */
+    /**
+     * 预览：取音源直链 + 是否已在曲库（不落库）。
+     * 虽然用 POST，但服务端只读不写，属于幂等查询 → 网络层失败自动重试一次。
+     */
     suspend fun adminImportPreview(source: String, sourceId: Long): ImportPreviewResponse =
-        sendDecoded(
-            "POST", "/admin/import/preview",
-            ImportPreviewRequest(source, sourceId),
-            ImportPreviewRequest.serializer(), ImportPreviewResponse.serializer()
-        )
+        retryIdempotent {
+            sendDecoded(
+                "POST", "/admin/import/preview",
+                ImportPreviewRequest(source, sourceId),
+                ImportPreviewRequest.serializer(), ImportPreviewResponse.serializer()
+            )
+        }
 
     /**
      * 保存入库：服务端要下载音频（上限 100MB）+ 封面 + 歌词再上传 OSS，可能比较慢，

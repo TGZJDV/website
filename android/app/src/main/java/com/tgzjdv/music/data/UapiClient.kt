@@ -140,7 +140,8 @@ object UapiClient {
             val response = try {
                 http.newCall(request).execute()
             } catch (e: IOException) {
-                throw ApiException("网络连接失败，请检查网络后重试", 0)
+                // 与 ApiClient 共用同一套可操作文案，避免同一个 App 里两种说法
+                throw ApiException(NETWORK_ERROR_MESSAGE, 0)
             }
 
             response.use { res ->

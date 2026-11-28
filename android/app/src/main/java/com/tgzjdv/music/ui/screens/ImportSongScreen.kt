@@ -56,8 +56,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.tgzjdv.music.data.ApiClient
+import com.tgzjdv.music.data.ApiException
 import com.tgzjdv.music.data.ImportCandidate
 import com.tgzjdv.music.data.ImportPreviewResponse
+import com.tgzjdv.music.data.isNetworkFailure
+import com.tgzjdv.music.data.isServerBusy
 import com.tgzjdv.music.ui.components.EmptyState
 import com.tgzjdv.music.ui.components.ErrorState
 import com.tgzjdv.music.ui.components.GlassIconButton
@@ -99,6 +102,8 @@ fun ImportSongScreen(onBack: () -> Unit) {
     var searching by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+    // 出错后「重试」要重试上一次实际搜过的词（用户可能已经改了输入框）
+    var lastSearchQuery by remember { mutableStateOf("") }
     var candidates by remember { mutableStateOf<List<ImportCandidate>>(emptyList()) }
 
     var selectedId by remember { mutableStateOf<Long?>(null) }
@@ -108,6 +113,8 @@ fun ImportSongScreen(onBack: () -> Unit) {
 
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
+    // 保存失败是否可重试（网络/5xx 才给「重试保存」；409/422 这类业务错误重试没意义）
+    var saveRetryable by remember { mutableStateOf(false) }
     var importedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     var previewPlaying by remember { mutableStateOf(false) }
@@ -185,9 +192,11 @@ fun ImportSongScreen(onBack: () -> Unit) {
         }
     }
 
-    fun search() {
-        val keyword = query.trim()
+    fun search(term: String? = null) {
+        val keyword = (term ?: query).trim()
         if (keyword.isEmpty()) return
+        lastSearchQuery = keyword
+        if (term != null) query = term
         scope.launch {
             searching = true
             searchError = null
@@ -197,6 +206,7 @@ fun ImportSongScreen(onBack: () -> Unit) {
                     searched = true
                 }
                 .onFailure {
+                    // 文案由 ApiClient 统一给出：网络层失败 → 可操作提示；5xx → 服务器繁忙
                     searchError = it.message
                     candidates = emptyList()
                     searched = true
@@ -228,6 +238,7 @@ fun ImportSongScreen(onBack: () -> Unit) {
         scope.launch {
             saving = true
             saveError = null
+            saveRetryable = false
             runCatching { ApiClient.adminImportSave(source = "netease", sourceId = current.sourceId, saveLyric = true) }
                 .onSuccess { res ->
                     Toast.makeText(
@@ -239,8 +250,13 @@ fun ImportSongScreen(onBack: () -> Unit) {
                     releasePreviewAudio()
                     preview = null
                     selectedId = null
+                    saveError = null
                 }
-                .onFailure { saveError = it.message }
+                .onFailure {
+                    // 网络中断 / 5xx 才允许「重试保存」；409/422 是业务结论，重试没意义
+                    saveError = it.message
+                    saveRetryable = (it as? ApiException)?.let { e -> e.isNetworkFailure || e.isServerBusy } ?: false
+                }
             saving = false
         }
     }
@@ -333,10 +349,15 @@ fun ImportSongScreen(onBack: () -> Unit) {
                         preparing = previewPreparing,
                         saving = saving,
                         saveError = saveError,
+                        saveRetryable = saveRetryable,
                         onTogglePlay = {
                             val url = preview?.audioUrl
                             if (url == null) return@ImportPreviewPanel
                             if (previewPlaying) stopPreviewAudio() else startPreviewAudio(url)
+                        },
+                        onRetryPreview = {
+                            // 音源服务繁忙：重新调一次 preview（幂等接口，ApiClient 也会自动重试一次网络失败）
+                            candidates.firstOrNull { it.sourceId == selectedId }?.let { openPreview(it) }
                         },
                         onSave = { save() },
                         onDismiss = {
@@ -344,6 +365,7 @@ fun ImportSongScreen(onBack: () -> Unit) {
                             preview = null
                             selectedId = null
                             saveError = null
+                            saveRetryable = false
                         },
                     )
                 }
@@ -354,7 +376,8 @@ fun ImportSongScreen(onBack: () -> Unit) {
                 searching -> item(key = "searching") { LoadingBox() }
 
                 searchError != null -> item(key = "search-error") {
-                    ErrorState(searchError!!, onRetry = { search() })
+                    // 重试上一次实际搜过的词；文案已区分「网络连接失败」/「服务器繁忙」
+                    ErrorState(searchError!!, onRetry = { search(lastSearchQuery.ifBlank { query }) })
                 }
 
                 searched && candidates.isEmpty() -> item(key = "empty") {
@@ -450,11 +473,15 @@ private fun ImportPreviewPanel(
     preparing: Boolean,
     saving: Boolean,
     saveError: String?,
+    saveRetryable: Boolean,
     onTogglePlay: () -> Unit,
+    onRetryPreview: () -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val hasAudio = preview.audioUrl != null
+    val audioState = audioStateOf(preview)
+    // 只有 status=ok 且真有直链才允许试听/保存
+    val hasAudio = audioState == AudioState.OK
     val alreadyExists = preview.existingSongId != null
     Column(
         modifier = Modifier
@@ -522,16 +549,40 @@ private fun ImportPreviewPanel(
 
         Spacer(Modifier.height(10.dp))
 
-        // 音源状态
-        Text(
-            text = if (hasAudio) {
-                "✅ 有可用音源（${preview.br ?: 320}k，约 ${sizeText(preview.sizeBytes)}）"
-            } else {
-                "⚠️ 无可用音源（VIP/版权限制）"
-            },
-            color = if (hasAudio) AppPrimary else MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-        )
+        // 音源状态（三态：ok / 无版权 / 服务繁忙）
+        when (audioState) {
+            AudioState.OK -> Text(
+                text = "✅ 有可用音源（${preview.br ?: 320}k，约 ${sizeText(preview.sizeBytes)}）",
+                color = AppPrimary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+
+            AudioState.UNAVAILABLE -> Text(
+                text = "⚠️ 无可用音源（VIP/版权限制）",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+
+            AudioState.ERROR -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    // 服务故障 ≠ 没版权，这里绝不能说「无版权」
+                    text = "⏱ " + (preview.audioError?.takeIf { it.isNotBlank() } ?: "音源服务繁忙，请稍后重试"),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = onRetryPreview,
+                    enabled = !saving,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AppSurface3,
+                        contentColor = AppPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                ) { Text("重试", style = MaterialTheme.typography.labelSmall) }
+            }
+        }
         if (alreadyExists) {
             Spacer(Modifier.height(4.dp))
             Text(
@@ -542,7 +593,27 @@ private fun ImportPreviewPanel(
         }
         saveError?.let {
             Spacer(Modifier.height(6.dp))
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                // 网络中断 / 服务器繁忙才提供重试；409/422 是业务结论，重试无意义
+                if (saveRetryable) {
+                    Button(
+                        onClick = onSave,
+                        enabled = !saving,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AppSurface3,
+                            contentColor = AppPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) { Text("重试保存", style = MaterialTheme.typography.labelSmall) }
+                }
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -603,6 +674,7 @@ private fun ImportPreviewPanel(
                     text = when {
                         saving -> "下载中…"
                         alreadyExists -> "曲库已有"
+                        audioState == AudioState.ERROR -> "音源繁忙"
                         !hasAudio -> "无可用音源"
                         else -> "保存到服务器"
                     },
@@ -708,3 +780,19 @@ private fun sizeText(bytes: Long?): String {
     val mb = bytes / 1048576.0
     return if (mb >= 0.1) String.format(java.util.Locale.US, "%.1f MB", mb) else "<0.1 MB"
 }
+
+/**
+ * 音源三态。
+ *
+ * `ok` = 有直链；`unavailable` = 上游明确没有（VIP/无版权）；`error` = 音源服务故障（可以重试）。
+ * 旧版后端没有 `audioStatus` 字段时按 `audioUrl == null` 兜底成 unavailable（保持向后兼容）。
+ */
+private enum class AudioState { OK, UNAVAILABLE, ERROR }
+
+private fun audioStateOf(preview: ImportPreviewResponse): AudioState = when (preview.audioStatus) {
+    "error" -> AudioState.ERROR
+    "unavailable" -> AudioState.UNAVAILABLE
+    "ok" -> if (preview.audioUrl != null) AudioState.OK else AudioState.UNAVAILABLE
+    else -> if (preview.audioUrl != null) AudioState.OK else AudioState.UNAVAILABLE
+}
+

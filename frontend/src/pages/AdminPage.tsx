@@ -1035,6 +1035,12 @@ function ImportSection({ onFlash }: { onFlash: (e: unknown) => void }) {
     }
   };
 
+  // 当前选中的候选（预览失败/繁忙时用于「重试」）
+  const selectedCandidate = result?.candidates.find((c) => c.sourceId === selectedId) ?? null;
+  const retryPreview = async () => {
+    if (selectedCandidate) await doPreview(selectedCandidate);
+  };
+
   return (
     <section className="mt-10 border-t border-white/10 pt-8">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
@@ -1155,11 +1161,22 @@ function ImportSection({ onFlash }: { onFlash: (e: unknown) => void }) {
               </div>
 
               <div className="mt-3 space-y-1.5 text-xs">
-                {preview.audioUrl ? (
+                {preview.audioStatus === 'ok' ? (
                   <p className="rounded-lg bg-primary/10 px-3 py-1.5 text-primary">
                     可导入 · {preview.br ? `${preview.br}kbps` : '码率未知'} ·{' '}
                     {formatBytes(preview.sizeBytes)}
                   </p>
+                ) : preview.audioStatus === 'error' ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-500/10 px-3 py-1.5 text-amber-400">
+                    <span>{preview.audioError || '音源服务繁忙，请稍后重试'}</span>
+                    <button
+                      className="btn-ghost shrink-0 !px-2 !py-0.5 text-[11px]"
+                      disabled={previewing}
+                      onClick={() => void retryPreview()}
+                    >
+                      重试
+                    </button>
+                  </div>
                 ) : (
                   <p className="rounded-lg bg-red-500/10 px-3 py-1.5 text-red-400">
                     无可用音源（可能是 VIP 或版权限制），无法导入
@@ -1185,7 +1202,7 @@ function ImportSection({ onFlash }: { onFlash: (e: unknown) => void }) {
               <div className="mt-4 flex items-center justify-end">
                 <button
                   className="btn-primary !px-4 !py-1.5 text-xs"
-                  disabled={saving || !preview.audioUrl || preview.existingSongId !== null}
+                  disabled={saving || preview.audioStatus !== 'ok' || preview.existingSongId !== null}
                   onClick={() => void doSave()}
                 >
                   {saving ? '导入中…（下载音频）' : '导入到曲库'}
