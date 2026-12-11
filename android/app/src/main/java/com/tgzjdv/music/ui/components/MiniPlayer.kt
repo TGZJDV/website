@@ -136,16 +136,21 @@ fun MiniPlayer(
                         )
                     }
                 } else {
+                    // M3 Expressive：主色实心圆 + onPrimary 图标；其余样式保持原来的白圆黑图标
+                    val expressive = LocalIsExpressive.current
                     IconButton(
                         onClick = { PlayerManager.toggle() },
                         modifier = Modifier
                             .size(40.dp)
-                            .background(AppPalette.text, RoundedCornerShape(50)),
+                            .background(
+                                if (expressive) MaterialTheme.colorScheme.primary else AppPalette.text,
+                                RoundedCornerShape(50),
+                            ),
                     ) {
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (state.isPlaying) "暂停" else "播放",
-                            tint = Color(0xFF121212),
+                            tint = if (expressive) MaterialTheme.colorScheme.onPrimary else Color(0xFF121212),
                             modifier = Modifier.size(22.dp),
                         )
                     }

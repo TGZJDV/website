@@ -305,10 +305,15 @@ fun NowPlayingScreen(
     val progressValue = if (dragging) dragValue else state.positionMs.toFloat().coerceIn(0f, durationMs.toFloat())
 
     // 本页自己的玻璃采样层。⚠️ 必须在玻璃元素**外面**，否则自引用成环 → HWUI 栈溢出闪退
+    val expressiveTheme = LocalIsExpressive.current
     val pageBackdrop = rememberLayerBackdrop()
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // ① 背景层：渐变 + 放大模糊的封面 —— 页内玻璃控件折射它，玻璃才有「液态」的观感
+        // ① 背景层：渐变 + 放大模糊的封面 —— 页内玻璃控件折射它。
+        //    M3 Expressive：完全不用玻璃，直接铺官方背景色（避免残留模糊/折射观感）
+        if (expressiveTheme) {
+            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        } else {
         Box(modifier = Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
             Box(
                 modifier = Modifier
@@ -330,9 +335,10 @@ fun NowPlayingScreen(
                 )
             }
         }
+        }
 
-        // ② 前景：文字 + 歌词 + 控件（玻璃元素采 ①）
-        CompositionLocalProvider(LocalGlassBackdrop provides pageBackdrop) {
+        // ② 前景：文字 + 歌词 + 控件（玻璃元素采 ①；Expressive 下 backdrop 传 null → 全部走 Material 材质）
+        CompositionLocalProvider(LocalGlassBackdrop provides if (expressiveTheme) null else pageBackdrop) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -343,27 +349,37 @@ fun NowPlayingScreen(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassIconButton(
-                icon = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = "返回",
-                onClick = onBack,
-                tint = AppPalette.muted,
-            )
+            if (LocalIsExpressive.current) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "返回",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            } else {
+                GlassIconButton(
+                    icon = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "返回",
+                    onClick = onBack,
+                    tint = AppPalette.muted,
+                )
+            }
             Spacer(Modifier.width(6.dp))
-            Text("正在播放", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
+            Text("正在播放", color = if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.weight(1f))
-            Text(song.genre, color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
+            Text(song.genre, color = if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted, style = MaterialTheme.typography.bodySmall)
             // 睡眠定时器入口（月亮图标）：点开/收起下方的分段滑块面板；定时生效时高亮
             IconButton(onClick = { showSleepPanel = !showSleepPanel }) {
                 Icon(
                     Icons.Rounded.Bedtime,
                     contentDescription = "睡眠定时器",
-                    tint = if (sleepTimer.active || showSleepPanel) AppPrimary else AppPalette.muted,
+                    tint = if (sleepTimer.active || showSleepPanel) MaterialTheme.colorScheme.primary else if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted,
                 )
             }
             // 音效 / 均衡器入口
             IconButton(onClick = onEqualizer) {
-                Icon(Icons.Rounded.GraphicEq, contentDescription = "均衡器与音效", tint = AppPalette.muted)
+                Icon(Icons.Rounded.GraphicEq, contentDescription = "均衡器与音效", tint = if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted)
             }
         }
 
@@ -505,16 +521,34 @@ fun NowPlayingScreen(
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
-                GlassIconButton(
-                    icon = Icons.Rounded.Subtitles,
-                    contentDescription = "切换歌词来源",
-                    onClick = {
-                        if (showLyricSources) showLyricSources = false else openLyricSources()
-                    },
-                    tint = if (showLyricSources || lyricPreview != null) AppPrimary else AppPalette.muted,
-                    size = 34.dp,
-                    iconSize = 18.dp,
-                )
+                if (expressiveTheme) {
+                    IconButton(
+                        onClick = {
+                            if (showLyricSources) showLyricSources = false else openLyricSources()
+                        },
+                    ) {
+                        Icon(
+                            Icons.Rounded.Subtitles,
+                            contentDescription = "切换歌词来源",
+                            tint = if (showLyricSources || lyricPreview != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                } else {
+                    GlassIconButton(
+                        icon = Icons.Rounded.Subtitles,
+                        contentDescription = "切换歌词来源",
+                        onClick = {
+                            if (showLyricSources) showLyricSources = false else openLyricSources()
+                        },
+                        tint = if (showLyricSources || lyricPreview != null) AppPrimary else AppPalette.muted,
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                    )
+                }
             }
 
             // 歌词来源面板：内联覆盖在歌词上方（不用 Dialog / ModalBottomSheet）
@@ -561,8 +595,8 @@ fun NowPlayingScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(formatDurationMs(progressValue.toLong()), color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
-                Text(formatDurationMs(state.durationMs), color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
+                Text(formatDurationMs(progressValue.toLong()), color = if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted, style = MaterialTheme.typography.labelSmall)
+                Text(formatDurationMs(state.durationMs), color = if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted, style = MaterialTheme.typography.labelSmall)
             }
         }
 
