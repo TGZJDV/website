@@ -1,0 +1,112 @@
+# ============================================================
+#  Windows 桌面客户端：构建 + 打包安装程序（+ 可选代码签名）
+# ============================================================
+#  为什么要有这个 workflow
+#    1) 公开仓库可以免费使用 GitHub Actions，构建不再依赖本机环境
+#    2) 免费开源代码签名（SignPath Foundation）要求产物**在 CI 里构建**，
+#       然后由 CI 把产物交给签名服务，签完再上传 —— 所以在本地签是不行的
+#
+#  现在能做什么（还没申请签名时）
+#    手动触发 workflow_dispatch → 产出 FamousMusic_<版本>_安装程序.exe 的 artifact
+#
+#  申请到 SignPath 后要做的（3 处）
+#    1. 在仓库 Settings → Secrets 里加：
+#         SIGNPATH_API_TOKEN        （SignPath 后台生成）
+#    2. 取消下面 "SignPath" 三步的注释，并把
+#         SIGNPATH_ORG_ID / SIGNPATH_PROJECT_SLUG / SIGNPATH_POLICY_SLUG / SIGNPATH_SIGNING_REQUEST_URL
+#       换成 SignPath 后台给你的值（也可以放 secrets/vars）
+#    3. 把 "Build installer" 里的 ISCC 调用改成 /DSignToolName=signpath（见注释）
+# ============================================================
+
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # ---------- 1. 自包含发布（含 PRI/xbf/VC 运行库，csproj 里的 Target 会补齐）----------
+      - name: dotnet publish (self-contained)
+        working-directory: desktop
+        run: |
+          dotnet publish FamousMusic.Desktop.csproj -c Release -r win-x64 --self-contained true
+          Write-Host '--- 校验关键文件 ---'
+          $pub = 'bin/Release/net8.0-windows10.0.19041.0/win-x64/publish'
+          $need = @('FamousMusic.exe','FamousMusic.pri','App.xbf','MainWindow.xbf','msvcp140.dll','vcruntime140.dll')
+          $missing = $need | Where-Object { -not (Test-Path (Join-Path $pub $_)) }
+          if ($missing) { throw "发布输出缺少文件: $($missing -join ', ')" }
+          Write-Host 'OK: pri / xbf / VC 运行库齐全'
+
+      # ---------- 2. Inno Setup 6 ----------
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      # ---------- 3. 打安装包 ----------
+      # 拿到证书后，把下面这行改成传 /DSignToolName=signpath（并配置好 Sign Tool）
+      - name: Build installer
+        working-directory: desktop
+        run: |
+          $iscc = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw '找不到 ISCC.exe' }
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC 失败: $LASTEXITCODE" }
+
+      - name: Checksums
+        working-directory: desktop
+        run: |
+          Get-ChildItem Output -Filter *.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            Write-Host ("{0}  {1} bytes  sha256={2}" -f $_.Name, $_.Length, $h)
+            "SHA256: $h  $($_.Name)" | Add-Content $env:GITHUB_STEP_SUMMARY
+          }
+
+      # ============================================================
+      #  SignPath 代码签名（申请通过后取消注释并填值）
+      #  文档：https://docs.signpath.io/  （GitHub Action: signpath/github-action-submit-signing-request）
+      # ============================================================
+      # - name: Upload unsigned installer for signing
+      #   uses: actions/upload-artifact@v4
+      #   with:
+      #     name: unsigned-installer
+      #     path: desktop/Output/*.exe
+      #
+      # - name: SignPath - submit signing request
+      #   uses: signpath/github-action-submit-signing-request@v1
+      #   with:
+      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #     organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+      #     project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+      #     signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+      #     artifact-configuration-slug: windows-installer
+      #     wait-for-completion: true
+      #     output-artifact-directory: signed
+      #
+      # - name: Replace with signed installer
+      #   run: Copy-Item signed\* desktop\Output\ -Force
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FamousMusic-windows-installer
+          path: desktop/Output/*.exe
+          retention-days: 14

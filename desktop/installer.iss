@@ -40,6 +40,27 @@ AppId={{8F3A2C71-5D64-4E1B-9A07-3C2E7B5F1D88}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
+
+; ---- 代码签名（可选，默认不启用）------------------------------------------
+; 本安装包默认**未签名**，Windows 首次运行会提示「未知发布者」（SmartScreen）。
+; 拿到证书后（SignPath 开源免费 / Certum OSS / 商业 EV），在编译时传入签名工具名即可：
+;
+;   本地：
+;     ISCC.exe /DSignToolName=mysign installer.iss
+;   其中 mysign 要在 Inno 的 Sign Tools 里配置（IDE: Tools → Configure Sign Tools），
+;   或用 /S 参数指定命令行，例如：
+;     ISCC.exe /Smysign="signtool.exe sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 $f"
+;
+;   CI（GitHub Actions + SignPath）：
+;     ISCC.exe /DSignToolName=signpath installer.iss
+;
+; 未传 -D 时不写 SignTool，保持现有"未签名但可安装"的行为。
+#ifdef SignToolName
+SignTool={#SignToolName}
+SignedUninstaller=yes
+#endif
+; ---------------------------------------------------------------------------
+
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
