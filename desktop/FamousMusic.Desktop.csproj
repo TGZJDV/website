@@ -88,11 +88,13 @@
   </ItemGroup>
 
   <!--
-    ⚠️ 重要（2026-12-11 排查）：dotnet publish 不会把 WinUI 的编译产物
-    $(AssemblyName).pri / *.xbf 带进 publish 目录。缺这些文件时，程序启动即在
-    MainWindow.InitializeComponent() 抛 XamlParseException，
-    表现为进程秒退 / 事件日志里 Microsoft.UI.Xaml.dll 的 0xc000027b。
-    这里在 Publish 之后把它们补拷到 PublishDir。
+    ⚠️ 重要（2026-12-11 排查）：
+    1) dotnet publish 不会把 WinUI 的编译产物 $(AssemblyName).pri / *.xbf 带进 publish 目录。
+       缺这些文件时，程序启动即在 MainWindow.InitializeComponent() 抛 XamlParseException，
+       表现为进程秒退 / 事件日志里 Microsoft.UI.Xaml.dll 的 0xc000027b。
+    2) 自包含发布也不会带 VC++ 运行库（msvcp140/vcruntime140/vcruntime140_1/concrt140）。
+       开发机上系统装了 VC++ Redistributable 所以看不出来，干净系统会直接缺 DLL 起不来。
+       这里做 app-local 部署（微软允许），不依赖用户系统是否装了运行库。
   -->
   <Target Name="CopyWinUIResourcesToPublish" AfterTargets="Publish">
     <ItemGroup>
@@ -100,6 +102,18 @@
       <_WinUIPublishRes Include="$(OutDir)*.xbf" />
     </ItemGroup>
     <Copy SourceFiles="@(_WinUIPublishRes)"
+          DestinationFolder="$(PublishDir)"
+          SkipUnchangedFiles="true"
+          ContinueOnError="true" />
+
+    <!-- VC++ 运行库：优先从系统目录拷（x64），没有就跳过（安装器里另有提示） -->
+    <ItemGroup>
+      <_VCRuntime Include="$(SystemRoot)\System32\msvcp140.dll" />
+      <_VCRuntime Include="$(SystemRoot)\System32\vcruntime140.dll" />
+      <_VCRuntime Include="$(SystemRoot)\System32\vcruntime140_1.dll" />
+      <_VCRuntime Include="$(SystemRoot)\System32\concrt140.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_VCRuntime)"
           DestinationFolder="$(PublishDir)"
           SkipUnchangedFiles="true"
           ContinueOnError="true" />
