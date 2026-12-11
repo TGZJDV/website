@@ -109,19 +109,9 @@ Filename: "{cmd}"; Parameters: "/c taskkill /f /im {#MyAppExeName} 2>nul"; Flags
 Type: filesandordirs; Name: "{app}\crash.log"
 
 [Code]
-// 启动前检查：主 exe 必须存在，否则说明忘记先 dotnet publish
-function InitializeSetup(): Boolean;
-var
-  ExePath: String;
-begin
-  Result := True;
-  ExePath := ExpandConstant('{#PublishDir}{#MyAppExeName}');
-  if not FileExists(ExePath) then
-  begin
-    MsgBox('未找到发布输出：' + #13#10 + ExePath + #13#10 + #13#10 +
-           '请先在 G:\website\desktop 下执行：' + #13#10 +
-           '    dotnet publish -c Release -r win-x64 --self-contained true' + #13#10 + #13#10 +
-           '然后重新编译本安装脚本。', mbCriticalError, MB_OK);
-    Result := False;
-  end;
-end;
+// 说明（2026-12-11）：这里原先有一段 InitializeSetup 运行期自检，
+// 检查开发机上的 {#PublishDir}FamousMusic.exe 是否存在，用来提醒“忘记先 dotnet publish”。
+// 但它会**在用户机器上执行**——用户机器当然没有 G:\website\desktop\...\publish，
+// 于是安装直接被拒（弹「未找到发布输出」）。已删除。
+// 防呆改由编译期检查承担（见文件开头的 #if FileExists(PublishDir + MyAppExeName)）。
+

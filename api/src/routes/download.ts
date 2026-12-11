@@ -78,12 +78,12 @@ const RELEASES: Release[] = [
     available: true,
     version: '1.2.2',
     versionCode: 4,
-    size: 45584939,
+    size: 45660106,
     minOs: 'Windows 10 1809 (x64) 及以上',
     publishedAt: '2026-12-11',
     // 绝对 URL：指向下面的 302 签名跳转端点（安装包本体在 OSS，不进 Pages）
     file: 'https://api.tgzjdv.cn/api/download/windows-installer',
-    sha256: '3adb7d2a467a59a8f3bc9253ab68acf3997af20a83f1aecaefbe3b8beeb55606',
+    sha256: 'ad191613d2bf068cdacbb622918675c6d682ae328fb3779c5c3a67971ae93d01',
     installNote:
       '下载后直接双击运行安装程序（自动创建开始菜单与桌面快捷方式，可卸载）。已内置 .NET 8 + Windows App SDK 运行时与 VC++ 运行库，无需另外安装；首次启动若出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。',
     ossKey: 'installers/FamousMusic-1.2.2-setup.exe',
