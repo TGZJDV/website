@@ -348,10 +348,14 @@ export const downloadApi = {
 };
 
 /**
- * 安装包地址：由 Cloudflare Pages 托管，与前端同源。
- * 直接用 <a href> 跳转即可，不走后端 API。
- * （阿里云 OSS 禁止通过默认域名分发 .apk，会返回 ApkDownloadForbidden）
+ * 安装包地址。
+ * - 传相对文件名（如 `TGZJDVsMusic-1.1.12.apk`）→ 由 Cloudflare Pages 同源托管，
+ *   拼成 `/downloads/<文件名>`，`<a href>` 直接跳转即可。
+ * - 传完整 URL（如 Windows 安装包用的 `https://api.tgzjdv.cn/api/download/windows-installer`）
+ *   → 原样返回，不做拼接（该安装包 40MB+，超过 Pages 单文件 25MiB 限制，托管在 OSS）。
+ * 注意：.apk 不能走阿里云 OSS 默认域名（会 ApkDownloadForbidden），所以 APK 仍放 Pages。
  */
 export function downloadFileUrl(fileName: string): string {
+  if (/^https?:\/\//i.test(fileName)) return fileName;
   return `/downloads/${fileName}`;
 }

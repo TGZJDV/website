@@ -1,18 +1,24 @@
 // ============================================================
 // 客户端下载：发布表（元数据）
 //
-// 安装包本体由 Cloudflare Pages 静态托管（frontend/public/downloads/），
-// 与前端同源，前端直接链到 /downloads/<file> 即可。
+// 两类安装包，托管方式不同：
 //
-// 为什么不用 OSS：阿里云禁止通过 OSS 默认域名分发 .apk 文件，会返回
-// ApkDownloadForbidden（"please use CNAME instead"）。
-// 若将来给 OSS 桶绑定了自定义域名，可把 file 换成完整 URL。
+// 1) Android APK —— Cloudflare Pages 同源托管（frontend/public/downloads/）。
+//    不能放 OSS：阿里云禁止通过 OSS 默认域名分发 .apk，会返回
+//    ApkDownloadForbidden（"please use CNAME instead"）；绑自定义域名又需要 ICP 备案。
 //
-// 新增平台 / 发新版本：改 RELEASES 表 + 把 APK 放进 public/downloads/，
-// 后端重新部署即可，前端页面自动跟随（无需改前端代码）。
+// 2) Windows 安装包（Inno Setup 单文件 exe）—— 阿里云 OSS + 临时签名 URL。
+//    OSS 允许分发 .exe；但 Inno 安装包 40MB+ 超过 Pages 单文件 25MiB 限制，
+//    且桶级「阻止公共访问」开着（桶里还有歌曲/封面，不能整体公开），
+//    所以提供 302 跳转端点，现场生成 1 小时有效的签名直链。
+//    发布新版本：把 setup.exe 传到 OSS 的 installers/ 下，再改下面的 ossKey。
+//
+// 新增平台 / 发新版本：改 RELEASES 表（必要时再上传安装包），后端重新部署即可，
+// 前端页面自动跟随（前端 downloadFileUrl 支持绝对 URL 透传）。
 // ============================================================
 import { Hono } from 'hono';
 import type { Env } from '../types';
+import { s3 } from '../storage';
 
 const downloadRoutes = new Hono<{ Bindings: Env }>();
 
@@ -36,7 +42,7 @@ interface Release {
   minOs?: string;
   /** 发布日期 YYYY-MM-DD */
   publishedAt?: string;
-  /** 安装包文件名（位于前端 /downloads/ 目录下） */
+  /** 安装包文件名（位于前端 /downloads/ 目录下），或完整 URL */
   file?: string;
   /** 安装包 SHA-256（供用户校验） */
   sha256?: string;
@@ -46,6 +52,8 @@ interface Release {
   installNote?: string;
   /** 不可下载时的说明文案 */
   note?: string;
+  /** OSS 上的对象 key（配合 /windows-installer 签名跳转使用） */
+  ossKey?: string;
 }
 
 /** 发布表：改这里即可上线新版本 */
@@ -68,17 +76,17 @@ const RELEASES: Release[] = [
     name: 'Windows',
     subtitle: '桌面客户端 · WinUI 3 + .NET 8',
     available: true,
-    version: '1.2.0',
-    versionCode: 2,
-    // 三卷合计大小
-    size: 66249970,
+    version: '1.2.1',
+    versionCode: 3,
+    size: 45277362,
     minOs: 'Windows 10 1809 (x64) 及以上',
-    publishedAt: '2026-11-28',
-    file: 'FamousMusic-1.2.0-win-x64-part1.zip',
-    extraFiles: ['FamousMusic-1.2.0-win-x64-part2.zip', 'FamousMusic-1.2.0-win-x64-part3.zip'],
-    sha256: '7a8819e5055ee06e2ba0de4c27e773da31bd832ff6ca5df4b484a15c7cc428f0',
+    publishedAt: '2026-12-11',
+    // 绝对 URL：指向下面的 302 签名跳转端点（安装包本体在 OSS，不进 Pages）
+    file: 'https://api.tgzjdv.cn/api/download/windows-installer',
+    sha256: '019419d70dbc2bc3e9b1b9257238da598fc5a443e46c1482eb1c2084e854a021',
     installNote:
-      '分三卷下载：三个 zip 都要下载，然后全部解压到同一个目录（覆盖合并），再双击 FamousMusic.exe。已内置 .NET 8 + Windows App SDK 运行时，无需另外安装。',
+      '下载后直接双击运行安装程序（自动创建开始菜单与桌面快捷方式，可卸载）。安装包已内置 .NET 8 + Windows App SDK 运行时，无需另外安装；首次启动若出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。',
+    ossKey: 'installers/FamousMusic-1.2.1-setup.exe',
   },
   {
     id: 'ios',
@@ -111,12 +119,34 @@ downloadRoutes.get('/releases', (c) => {
       publishedAt: r.publishedAt ?? null,
       sha256: r.sha256 ?? null,
       note: r.note ?? null,
-      // 安装包文件名（前端拼成同源 /downloads/<file>）
+      // 安装包位置：同源相对路径（Pages）或完整 URL（OSS 等外部托管）
       file: r.available ? (r.file ?? null) : null,
       extraFiles: r.available ? (r.extraFiles ?? []) : [],
       installNote: r.installNote ?? null,
     })),
   });
+});
+
+/**
+ * Windows 安装包下载：302 跳转到 OSS 的临时签名地址。
+ *
+ * 为什么这样绕一圈：
+ * - Inno 单文件安装包 ~43MB，超过 Cloudflare Pages 单文件 25MiB 的限制，放不进 Pages；
+ * - OSS 桶开了「阻止公共访问」（桶内还有歌曲/封面，不能整体公开），匿名直链 403；
+ * - 所以每次下载时现场签发 1 小时有效的 GET 直链再跳转，链接稳定（对外永远是这个 API 地址），
+ *   既不用公开桶，也不受 25MiB 限制。
+ */
+downloadRoutes.get('/windows-installer', async (c) => {
+  const win = RELEASES.find((r) => r.id === 'windows');
+  const key = win?.ossKey;
+  if (!key) return c.json({ error: '安装包尚未发布' }, 404);
+  try {
+    const url = await s3(c.env).getSignedUrl(key, 3600);
+    return c.redirect(url, 302);
+  } catch (err) {
+    console.error('生成安装包下载链接失败:', err);
+    return c.json({ error: '生成下载链接失败，请稍后重试' }, 502);
+  }
 });
 
 export default downloadRoutes;

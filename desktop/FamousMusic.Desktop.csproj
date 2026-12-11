@@ -87,4 +87,22 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.*" />
   </ItemGroup>
 
+  <!--
+    ⚠️ 重要（2026-12-11 排查）：dotnet publish 不会把 WinUI 的编译产物
+    $(AssemblyName).pri / *.xbf 带进 publish 目录。缺这些文件时，程序启动即在
+    MainWindow.InitializeComponent() 抛 XamlParseException，
+    表现为进程秒退 / 事件日志里 Microsoft.UI.Xaml.dll 的 0xc000027b。
+    这里在 Publish 之后把它们补拷到 PublishDir。
+  -->
+  <Target Name="CopyWinUIResourcesToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_WinUIPublishRes Include="$(OutDir)$(AssemblyName).pri" />
+      <_WinUIPublishRes Include="$(OutDir)*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WinUIPublishRes)"
+          DestinationFolder="$(PublishDir)"
+          SkipUnchangedFiles="true"
+          ContinueOnError="true" />
+  </Target>
+
 </Project>
