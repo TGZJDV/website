@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
+import com.materialkolor.PaletteStyle
+import com.materialkolor.material3.dynamicColorScheme
 import com.tgzjdv.music.ui.theme.AppPalette
 
 // ============================================================
@@ -306,12 +308,20 @@ fun FamousMusicTheme(
             ThemeMode.DARK -> true
         }
         SideEffect { AppPalette.applyLightMode(expressive = true, dark = dark) }
+        // MaterialKolor：从品牌色 seed 生成整套配色（PaletteStyle.Expressive = M3 Expressive 色板）
+        val generated = androidx.compose.runtime.remember(dark) {
+            dynamicColorScheme(
+                seedColor = AppPrimary,
+                isDark = dark,
+                style = PaletteStyle.Expressive,
+            )
+        }
         CompositionLocalProvider(
             LocalIsExpressive provides true,
             LocalIsDarkTheme provides dark,
         ) {
             MaterialExpressiveTheme(
-                colorScheme = if (dark) ExpressiveDarkColors else ExpressiveLightColors,
+                colorScheme = generated,
                 motionScheme = MotionScheme.expressive(),
                 shapes = ExpressiveShapes,
                 typography = ExpressiveTypography,
