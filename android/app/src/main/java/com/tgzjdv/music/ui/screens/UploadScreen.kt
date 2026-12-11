@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package com.tgzjdv.music.ui.screens
 
 import android.content.Context
@@ -53,6 +55,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.tgzjdv.music.ui.theme.appCardShape
 import com.tgzjdv.music.ui.theme.AppPalette
+import com.tgzjdv.music.ui.theme.LocalIsExpressive
 
 private val GENRES = listOf("流行", "摇滚", "民谣", "电子", "嘻哈", "古典", "爵士", "国风", "纯音乐", "其他")
 
@@ -290,7 +293,15 @@ fun UploadScreen(
 
         if (uploading) {
             Spacer(Modifier.height(16.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AppPrimary)
+            if (LocalIsExpressive.current) {
+                // M3 Expressive 的「波浪」进度条（LinearWavyProgressIndicator）
+                androidx.compose.material3.LinearWavyProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = AppPrimary,
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AppPrimary)
+            }
             Spacer(Modifier.height(6.dp))
             Text(progressText, color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
         }

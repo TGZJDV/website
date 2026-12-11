@@ -121,6 +121,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(20.dp))
 
+            if (current == NavStyle.M3_EXPRESSIVE) {
             // ---------- 明暗模式（仅 M3 Expressive 生效）----------
             Text(
                 "主题模式",
@@ -151,9 +152,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(if (LocalIsExpressive.current) 2.dp else 10.dp))
                 }
             }
+            }
 
             Spacer(Modifier.height(20.dp))
 
+            if (current == NavStyle.LIQUID_GLASS) {
             // ---------- 玻璃通透度 ----------
             Text(
                 "玻璃通透度",
@@ -217,6 +220,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     checked = perfMode,
                     onCheckedChange = { GlassTuningStore.setPerfMode(it) },
                 )
+            }
             }
 
             Spacer(Modifier.height(20.dp))

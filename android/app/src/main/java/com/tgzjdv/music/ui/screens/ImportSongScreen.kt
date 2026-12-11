@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package com.tgzjdv.music.ui.screens
 
 import android.media.AudioAttributes
@@ -80,6 +82,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import com.tgzjdv.music.ui.theme.appCardShape
 import com.tgzjdv.music.ui.theme.AppPalette
+import com.tgzjdv.music.ui.theme.LocalIsExpressive
 
 /** 试听用的独立播放器持有者：不参与 Compose 状态，避免每次 state 变化都触发重组 */
 private class PreviewAudioHolder {
@@ -889,20 +892,30 @@ private fun SaveProgressBlock(
             if (totalForBar != null) {
                 Spacer(Modifier.height(6.dp))
                 val fraction = (done.toFloat() / totalForBar.toFloat()).coerceIn(0f, 1f)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(AppPalette.surface3),
-                ) {
+                if (LocalIsExpressive.current) {
+                    // M3 Expressive：带进度的「波浪」进度条
+                    androidx.compose.material3.LinearWavyProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = AppPrimary,
+                        trackColor = AppPalette.surface3,
+                    )
+                } else {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .fillMaxHeight()
+                            .fillMaxWidth()
+                            .height(4.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(AppPrimary),
-                    )
+                            .background(AppPalette.surface3),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(fraction)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(50))
+                                .background(AppPrimary),
+                        )
+                    }
                 }
             }
         }

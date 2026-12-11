@@ -85,6 +85,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import com.tgzjdv.music.ui.theme.LocalIsExpressive
+import com.tgzjdv.music.ui.theme.LocalIsDarkTheme
 
 /** 路由表 */
 object Routes {
@@ -478,8 +479,13 @@ private fun AppBackground(bgState: BackgroundStore.State, cheap: Boolean = false
             contentScale = ContentScale.Crop,
             filterQuality = if (cheap) FilterQuality.Low else FilterQuality.Medium,
             // 用滤镜代替一层全屏黑色矩形：同样把背景压暗 58%，但不用多画一层
+            // 深色模式压暗；Expressive 浅色模式改用白色薄雾，避免背景图把浅色界面压成灰黑
             colorFilter = ColorFilter.tint(
-                Color.Black.copy(alpha = 0.58f),
+                if (LocalIsDarkTheme.current) {
+                    Color.Black.copy(alpha = 0.58f)
+                } else {
+                    Color.White.copy(alpha = 0.52f)
+                },
                 BlendMode.SrcAtop,
             ),
             modifier = Modifier.fillMaxSize(),
