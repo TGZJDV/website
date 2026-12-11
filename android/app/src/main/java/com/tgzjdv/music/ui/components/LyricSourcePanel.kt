@@ -30,10 +30,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgzjdv.music.data.LyricCandidate
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 歌词来源的中文标签（与服务端 `source` 取值一一对应） */
 fun lyricSourceLabel(source: String): String = when (source) {
@@ -83,7 +82,7 @@ fun LyricSourcePanel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "歌词来源",
-                color = AppText,
+                color = AppPalette.text,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
@@ -92,7 +91,7 @@ fun LyricSourcePanel(
                 onClick = onClose,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
             ) {
-                Text("收起", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                Text("收起", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
             }
         }
 
@@ -101,7 +100,7 @@ fun LyricSourcePanel(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "正在获取歌词来源…",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -128,7 +127,7 @@ fun LyricSourcePanel(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "没有可用的歌词来源",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -172,7 +171,7 @@ private fun LyricCandidateRow(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = item.candidate.title,
-                    color = if (previewing) AppPrimary else AppText,
+                    color = if (previewing) AppPrimary else AppPalette.text,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -183,7 +182,7 @@ private fun LyricCandidateRow(
             item.candidate.subtitle?.takeIf { it.isNotBlank() }?.let {
                 Text(
                     text = it,
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -192,7 +191,7 @@ private fun LyricCandidateRow(
             }
             Text(
                 text = "${if (item.candidate.synced) "带时间轴" else "纯文本"} · ${item.lineCount} 行",
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(top = 2.dp),
             )
@@ -220,7 +219,7 @@ private fun SourceBadge(text: String) {
 /** 「逐字 / 逐行」标签：逐字用主色，逐行用弱化色 */
 @Composable
 private fun TypeBadge(wordByWord: Boolean) {
-    val color = if (wordByWord) AppPrimary else AppMuted
+    val color = if (wordByWord) AppPrimary else AppPalette.muted
     Text(
         text = if (wordByWord) "逐字" else "逐行",
         color = color,
@@ -268,7 +267,7 @@ fun LyricPreviewBar(
                 onClick = onBackToCurrent,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
             ) {
-                Text("返回当前歌词", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                Text("返回当前歌词", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -277,7 +276,7 @@ fun LyricPreviewBar(
                     append(if (timed) "带时间轴" else "纯文本")
                     if (!truncatedNote.isNullOrBlank()) append(" · ").append(truncatedNote)
                 },
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

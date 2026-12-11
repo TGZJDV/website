@@ -42,19 +42,17 @@ import com.tgzjdv.music.data.ApiClient
 import com.tgzjdv.music.data.CompleteRequest
 import com.tgzjdv.music.data.PresignRequest
 import com.tgzjdv.music.session.AppSession
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.components.bouncyClickable
 import com.tgzjdv.music.ui.components.glassPanel
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.util.AudioTagReader
 import com.tgzjdv.music.util.formatDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 private val GENRES = listOf("流行", "摇滚", "民谣", "电子", "嘻哈", "古典", "爵士", "国风", "纯音乐", "其他")
 
@@ -164,7 +162,7 @@ fun UploadScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text("登录后即可上传音乐", color = AppMuted)
+            Text("登录后即可上传音乐", color = AppPalette.muted)
             Spacer(Modifier.height(12.dp))
             Button(onClick = onLogin, shape = RoundedCornerShape(50)) { Text("去登录") }
         }
@@ -181,7 +179,7 @@ fun UploadScreen(
             Spacer(Modifier.height(8.dp))
             Text("上传成功！", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
-            Text("你的歌曲已经发布到 TGZJDV's Music", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+            Text("你的歌曲已经发布到 TGZJDV's Music", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { onDone(id) }, shape = RoundedCornerShape(50)) { Text("查看歌曲") }
@@ -194,8 +192,8 @@ fun UploadScreen(
                         tagInfo = null
                     },
                     shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppSurface2),
-                ) { Text("再传一首", color = AppText) }
+                    colors = ButtonDefaults.buttonColors(containerColor = AppPalette.surface2),
+                ) { Text("再传一首", color = AppPalette.text) }
             }
         }
         return
@@ -221,7 +219,7 @@ fun UploadScreen(
         )
         if (readingTags) {
             Spacer(Modifier.height(6.dp))
-            Text("正在读取音频标签…", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+            Text("正在读取音频标签…", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
         } else {
             tagInfo?.let {
                 Spacer(Modifier.height(6.dp))
@@ -249,7 +247,7 @@ fun UploadScreen(
         )
 
         Spacer(Modifier.height(14.dp))
-        Text("分类", style = MaterialTheme.typography.bodySmall, color = AppMuted)
+        Text("分类", style = MaterialTheme.typography.bodySmall, color = AppPalette.muted)
         Spacer(Modifier.height(6.dp))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             GENRES.chunked(5).forEach { row ->
@@ -258,12 +256,12 @@ fun UploadScreen(
                         val active = genre == g
                         Text(
                             text = g,
-                            color = if (active) AppPrimary else AppText,
+                            color = if (active) AppPrimary else AppPalette.text,
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier
                                 .glassPanel(
                                     shape = RoundedCornerShape(percent = 50),
-                                    fallback = if (active) AppPrimary.copy(alpha = 0.18f) else AppSurface2,
+                                    fallback = if (active) AppPrimary.copy(alpha = 0.18f) else AppPalette.surface2,
                                     tint = if (active) AppPrimary.copy(alpha = 0.16f)
                                     else Color.Black.copy(alpha = 0.18f),
                                 )
@@ -294,7 +292,7 @@ fun UploadScreen(
             Spacer(Modifier.height(16.dp))
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AppPrimary)
             Spacer(Modifier.height(6.dp))
-            Text(progressText, color = AppMuted, style = MaterialTheme.typography.bodySmall)
+            Text(progressText, color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
         }
 
         error?.let {
@@ -387,9 +385,9 @@ private fun PickerCard(label: String, value: String, picked: Boolean, onClick: (
             .bouncyClickable(onClick = onClick)
             .padding(14.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = AppMuted)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = AppPalette.muted)
         Spacer(Modifier.height(4.dp))
-        Text(value, color = if (picked) AppPrimary else AppText, style = MaterialTheme.typography.bodyMedium)
+        Text(value, color = if (picked) AppPrimary else AppPalette.text, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

@@ -60,12 +60,10 @@ import com.tgzjdv.music.ui.components.GlassIconButton
 import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.SongCover
 import com.tgzjdv.music.ui.components.glassPanel
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import java.io.IOException
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 写进 NFC 标签的地址：装了 App 走 App Links / NDEF 直达播放，没装就落到网页版 */
 private const val SONG_URL_PREFIX = "https://music.tgzjdv.cn/song/"
@@ -177,12 +175,12 @@ fun NfcWriteScreen(songId: Int, onBack: () -> Unit) {
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = "返回",
                 onClick = onBack,
-                tint = AppMuted,
+                tint = AppPalette.muted,
             )
             Spacer(Modifier.width(6.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text("写入 NFC 标签", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("贴一下标签，打开 App 播放这首歌", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                Text("贴一下标签，打开 App 播放这首歌", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
             }
         }
 
@@ -211,7 +209,7 @@ fun NfcWriteScreen(songId: Int, onBack: () -> Unit) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = target.title,
-                                color = AppText,
+                                color = AppPalette.text,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2,
@@ -220,7 +218,7 @@ fun NfcWriteScreen(songId: Int, onBack: () -> Unit) {
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = target.displayArtist,
-                                color = AppMuted,
+                                color = AppPalette.muted,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -240,10 +238,10 @@ fun NfcWriteScreen(songId: Int, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("把标签贴到手机背面的 NFC 感应区", color = AppText, style = MaterialTheme.typography.bodyMedium)
+                        Text("把标签贴到手机背面的 NFC 感应区", color = AppPalette.text, style = MaterialTheme.typography.bodyMedium)
                         Text(
                             "写入后，任何支持 NFC 的手机一贴就会打开这首歌（没装 App 会打开网页版）",
-                            color = AppMuted,
+                            color = AppPalette.muted,
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
@@ -280,7 +278,7 @@ fun NfcWriteScreen(songId: Int, onBack: () -> Unit) {
                             color = when (phase) {
                                 NfcPhase.SUCCESS -> AppPrimary
                                 NfcPhase.ERROR -> MaterialTheme.colorScheme.error
-                                else -> AppText
+                                else -> AppPalette.text
                             },
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f),
@@ -292,7 +290,7 @@ fun NfcWriteScreen(songId: Int, onBack: () -> Unit) {
                 // 标签地址（方便排查写进去的内容）
                 Text(
                     text = "将写入：" + SONG_URL_PREFIX + songId,
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -318,8 +316,8 @@ fun NfcWriteScreen(songId: Int, onBack: () -> Unit) {
                             },
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(containerColor = AppSurface3),
-                        ) { Text("取消", color = AppText) }
+                            colors = ButtonDefaults.buttonColors(containerColor = AppPalette.surface3),
+                        ) { Text("取消", color = AppPalette.text) }
                     }
 
                     else -> {

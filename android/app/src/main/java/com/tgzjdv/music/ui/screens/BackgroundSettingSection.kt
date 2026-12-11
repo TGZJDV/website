@@ -51,13 +51,10 @@ import com.tgzjdv.music.data.UapiClient
 import com.tgzjdv.music.data.UapiKeyStore
 import com.tgzjdv.music.ui.components.bouncyClickable
 import com.tgzjdv.music.ui.components.glassPanel
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import kotlinx.coroutines.launch
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /**
  * 「自定义背景」设置区。
@@ -103,13 +100,13 @@ fun BackgroundSettingSection() {
             "自定义背景",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            color = AppText,
+            color = AppPalette.text,
             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
         )
         Text(
             "背景会画在液态玻璃的采样层里 —— 有了背景，玻璃面板才有内容可折射。",
             style = MaterialTheme.typography.bodySmall,
-            color = AppMuted,
+            color = AppPalette.muted,
         )
         Spacer(Modifier.height(12.dp))
 
@@ -160,27 +157,27 @@ fun BackgroundSettingSection() {
             Text(
                 "UAPI 密钥（可选）",
                 style = MaterialTheme.typography.bodySmall,
-                color = AppMuted,
+                color = AppPalette.muted,
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 "实测不填也能用（免费通道）。若填了**错误**的密钥反而会 401，所以不确定就别填。",
                 style = MaterialTheme.typography.labelSmall,
-                color = AppMuted,
+                color = AppPalette.muted,
             )
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = keyInput,
                 onValueChange = { keyInput = it },
-                placeholder = { Text("uapi-xxxxxxxx", color = AppMuted) },
+                placeholder = { Text("uapi-xxxxxxxx", color = AppPalette.muted) },
                 singleLine = true,
                 shape = RoundedCornerShape(50),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = AppSurface2,
-                    unfocusedContainerColor = AppSurface2,
-                    focusedBorderColor = AppSurface3,
-                    unfocusedBorderColor = AppSurface3,
+                    focusedContainerColor = AppPalette.surface2,
+                    unfocusedContainerColor = AppPalette.surface2,
+                    focusedBorderColor = AppPalette.surface3,
+                    unfocusedBorderColor = AppPalette.surface3,
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -199,12 +196,12 @@ fun BackgroundSettingSection() {
                         else -> "格式可疑（应以 uapi- 开头）"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (UapiClient.hasKey()) AppPrimary else AppMuted,
+                    color = if (UapiClient.hasKey()) AppPrimary else AppPalette.muted,
                 )
             }
 
             Spacer(Modifier.height(12.dp))
-            Text("类别 category（可留空 = 全局随机）", style = MaterialTheme.typography.bodySmall, color = AppMuted)
+            Text("类别 category（可留空 = 全局随机）", style = MaterialTheme.typography.bodySmall, color = AppPalette.muted)
             Spacer(Modifier.height(8.dp))
             ChipFlow(
                 values = listOf(null) + UapiClient.CATEGORIES,
@@ -220,7 +217,7 @@ fun BackgroundSettingSection() {
             // type 只在 acg / bq / furry 下有效（文档明确）
             if (category != null && category in UapiClient.TYPE_CATEGORIES) {
                 Spacer(Modifier.height(12.dp))
-                Text("子类别 type（可留空）", style = MaterialTheme.typography.bodySmall, color = AppMuted)
+                Text("子类别 type（可留空）", style = MaterialTheme.typography.bodySmall, color = AppPalette.muted)
                 Spacer(Modifier.height(8.dp))
                 ChipFlow(
                     values = listOf(null) + UapiClient.TYPES,
@@ -298,11 +295,11 @@ private fun TextButton(text: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .border(1.dp, AppSurface3, RoundedCornerShape(50))
+            .border(1.dp, AppPalette.surface3, RoundedCornerShape(50))
             .bouncyClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = AppText)
+        Text(text, style = MaterialTheme.typography.labelSmall, color = AppPalette.text)
     }
 }
 
@@ -323,16 +320,16 @@ private fun BgOptionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null) {
-            Icon(leadingIcon, contentDescription = null, tint = if (selected) AppPrimary else AppMuted)
+            Icon(leadingIcon, contentDescription = null, tint = if (selected) AppPrimary else AppPalette.muted)
             Spacer(Modifier.width(12.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
                 fontWeight = FontWeight.SemiBold,
-                color = if (selected) AppPrimary else AppText,
+                color = if (selected) AppPrimary else AppPalette.text,
             )
-            Text(desc, style = MaterialTheme.typography.bodySmall, color = AppMuted)
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = AppPalette.muted)
         }
         if (selected) {
             Box(
@@ -361,10 +358,10 @@ private fun <T> ChipFlow(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(percent = 50))
-                            .background(if (active) AppPrimary.copy(alpha = 0.22f) else AppSurface2)
+                            .background(if (active) AppPrimary.copy(alpha = 0.22f) else AppPalette.surface2)
                             .border(
                                 1.dp,
-                                if (active) AppPrimary.copy(alpha = 0.6f) else AppSurface3,
+                                if (active) AppPrimary.copy(alpha = 0.6f) else AppPalette.surface3,
                                 RoundedCornerShape(percent = 50),
                             )
                             .bouncyClickable { onSelect(v) }
@@ -373,7 +370,7 @@ private fun <T> ChipFlow(
                         Text(
                             labelOf(v),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (active) AppPrimary else AppMuted,
+                            color = if (active) AppPrimary else AppPalette.muted,
                         )
                     }
                 }

@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.tgzjdv.music.ui.Routes
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
 import com.tgzjdv.music.ui.theme.GlassTuningStore
 import com.kyant.backdrop.Backdrop
@@ -70,6 +69,7 @@ import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 一个底部导航项 */
 data class NavDest(val route: String, val label: String, val icon: ImageVector)
@@ -277,7 +277,7 @@ fun LiquidGlassNavBar(
             appNavDests.forEachIndexed { index, dest ->
                 val active = index == selected
                 val tint by animateColorAsState(
-                    targetValue = if (active) AppPrimary else AppMuted,
+                    targetValue = if (active) AppPrimary else AppPalette.muted,
                     label = "glassTint$index",
                 )
                 Column(

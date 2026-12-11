@@ -56,12 +56,10 @@ import androidx.compose.ui.unit.dp
 import com.tgzjdv.music.data.ApiClient
 import com.tgzjdv.music.session.AppSession
 import com.tgzjdv.music.ui.components.glassPanel
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import kotlinx.coroutines.launch
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 登录页 */
 @Composable
@@ -127,9 +125,9 @@ fun LoginScreen(
             TextButton(onClick = onGoRegister) {
                 Text("注册新账号", color = AppPrimary, style = MaterialTheme.typography.labelLarge)
             }
-            Text("·", color = AppMuted, style = MaterialTheme.typography.labelLarge)
+            Text("·", color = AppPalette.muted, style = MaterialTheme.typography.labelLarge)
             TextButton(onClick = onGoForgot) {
-                Text("忘记密码？", color = AppMuted, style = MaterialTheme.typography.labelLarge)
+                Text("忘记密码？", color = AppPalette.muted, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -231,7 +229,7 @@ fun RegisterScreen(onDone: () -> Unit, onBack: () -> Unit) {
 
         Spacer(Modifier.height(10.dp))
         TextButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text("已有账号？去登录", color = AppMuted, style = MaterialTheme.typography.labelLarge)
+            Text("已有账号？去登录", color = AppPalette.muted, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -323,7 +321,7 @@ fun ForgotScreen(onDone: () -> Unit, onBack: () -> Unit) {
 
         Spacer(Modifier.height(10.dp))
         TextButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text("返回登录", color = AppMuted, style = MaterialTheme.typography.labelLarge)
+            Text("返回登录", color = AppPalette.muted, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -336,7 +334,7 @@ fun ForgotScreen(onDone: () -> Unit, onBack: () -> Unit) {
  * 认证页统一外壳：品牌区 + 液态玻璃表单卡片。
  *
  * 页面本身不加不透明背景 —— 这样 App 的自定义背景图能透出来；
- * 玻璃卡片在「液态玻璃」样式下真玻璃，在「经典」样式下退回 AppSurface2 实心卡片。
+ * 玻璃卡片在「液态玻璃」样式下真玻璃，在「经典」样式下退回 AppPalette.surface2 实心卡片。
  * 外层用 verticalScroll：360dp 小屏 + 键盘弹出时也不会顶掉按钮。
  */
 @Composable
@@ -385,19 +383,19 @@ private fun BrandHeader(subtitle: String) {
     Spacer(Modifier.height(14.dp))
     Text(
         text = "TGZJDV's Music",
-        color = AppText,
+        color = AppPalette.text,
         style = MaterialTheme.typography.headlineSmall,
         fontWeight = FontWeight.ExtraBold,
     )
     Spacer(Modifier.height(4.dp))
-    Text(subtitle, color = AppMuted, style = MaterialTheme.typography.bodyMedium)
+    Text(subtitle, color = AppPalette.muted, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
 private fun AuthCardTitle(title: String, hint: String) {
-    Text(title, color = AppText, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Text(title, color = AppPalette.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(2.dp))
-    Text(hint, color = AppMuted, style = MaterialTheme.typography.bodySmall)
+    Text(hint, color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
 }
 
 /** 输入框：带前置图标；密码框带显示/隐藏切换；聚焦边框用主色 */
@@ -427,7 +425,7 @@ private fun AuthField(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = AppMuted,
+                    tint = AppPalette.muted,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -440,7 +438,7 @@ private fun AuthField(
                     Icon(
                         imageVector = if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = if (visible) "隐藏密码" else "显示密码",
-                        tint = AppMuted,
+                        tint = AppPalette.muted,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -451,12 +449,12 @@ private fun AuthField(
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = AppPrimary,
-            unfocusedBorderColor = AppSurface3,
+            unfocusedBorderColor = AppPalette.surface3,
             focusedLabelColor = AppPrimary,
-            unfocusedLabelColor = AppMuted,
+            unfocusedLabelColor = AppPalette.muted,
             cursorColor = AppPrimary,
-            focusedTextColor = AppText,
-            unfocusedTextColor = AppText,
+            focusedTextColor = AppPalette.text,
+            unfocusedTextColor = AppPalette.text,
         ),
         modifier = Modifier.fillMaxWidth(),
     )
@@ -508,7 +506,7 @@ private fun AuthCodeButton(
             containerColor = AppPrimary.copy(alpha = 0.16f),
             contentColor = AppPrimary,
             disabledContainerColor = AppPrimary.copy(alpha = 0.08f),
-            disabledContentColor = AppMuted,
+            disabledContentColor = AppPalette.muted,
         ),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
     ) {

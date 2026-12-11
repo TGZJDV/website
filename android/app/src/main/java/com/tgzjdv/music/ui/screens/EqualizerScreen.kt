@@ -40,13 +40,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.tgzjdv.music.playback.EqualizerManager
 import com.tgzjdv.music.ui.components.GlassIconButton
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import kotlin.math.roundToInt
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 均衡器：预置音效 + 手动调音 + 低音增强 */
 @Composable
@@ -68,14 +65,14 @@ fun EqualizerScreen(onBack: () -> Unit) {
                 "均衡器",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = AppText,
+                color = AppPalette.text,
             )
             Spacer(Modifier.weight(1f))
             IconButton(
                 onClick = { EqualizerManager.selectPreset(0) },
                 enabled = state.available,
             ) {
-                Icon(Icons.Rounded.RestartAlt, contentDescription = "重置", tint = AppMuted)
+                Icon(Icons.Rounded.RestartAlt, contentDescription = "重置", tint = AppPalette.muted)
             }
         }
 
@@ -88,15 +85,15 @@ fun EqualizerScreen(onBack: () -> Unit) {
                 Icon(
                     Icons.Rounded.GraphicEq,
                     contentDescription = null,
-                    tint = AppMuted,
+                    tint = AppPalette.muted,
                     modifier = Modifier.size(52.dp),
                 )
                 Spacer(Modifier.height(14.dp))
-                Text("音效暂不可用", fontWeight = FontWeight.SemiBold, color = AppText)
+                Text("音效暂不可用", fontWeight = FontWeight.SemiBold, color = AppPalette.text)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "均衡器绑定在播放器上。先播放一首歌，再回到这里就能调节。",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                 )
@@ -115,10 +112,10 @@ fun EqualizerScreen(onBack: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("启用均衡器", fontWeight = FontWeight.SemiBold, color = AppText)
+                        Text("启用均衡器", fontWeight = FontWeight.SemiBold, color = AppPalette.text)
                         Text(
                             "当前：${state.presetName}",
-                            color = AppMuted,
+                            color = AppPalette.muted,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -139,7 +136,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
                     "预置音效",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = AppText,
+                    color = AppPalette.text,
                     modifier = Modifier.padding(top = 8.dp, bottom = 6.dp),
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -151,8 +148,8 @@ fun EqualizerScreen(onBack: () -> Unit) {
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = AppPrimary.copy(alpha = 0.22f),
                                 selectedLabelColor = AppPrimary,
-                                containerColor = AppSurface2,
-                                labelColor = AppMuted,
+                                containerColor = AppPalette.surface2,
+                                labelColor = AppPalette.muted,
                             ),
                         )
                     }
@@ -160,7 +157,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
                 if (state.presetId < 0) {
                     Text(
                         "已手动调整 → 自定义",
-                        color = AppMuted,
+                        color = AppPalette.muted,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 6.dp),
                     )
@@ -173,7 +170,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
                     "频段增益",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = AppText,
+                    color = AppPalette.text,
                     modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
                 )
             }
@@ -183,14 +180,14 @@ fun EqualizerScreen(onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             formatFreq(band.freqHz),
-                            color = AppText,
+                            color = AppPalette.text,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.width(60.dp),
                         )
                         Spacer(Modifier.weight(1f))
                         Text(
                             formatDb(level),
-                            color = if (level == 0.toShort()) AppMuted else AppPrimary,
+                            color = if (level == 0.toShort()) AppPalette.muted else AppPrimary,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -201,7 +198,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
                         colors = SliderDefaults.colors(
                             thumbColor = AppPrimary,
                             activeTrackColor = AppPrimary,
-                            inactiveTrackColor = AppSurface3,
+                            inactiveTrackColor = AppPalette.surface3,
                         ),
                     )
                 }
@@ -211,9 +208,9 @@ fun EqualizerScreen(onBack: () -> Unit) {
             item {
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("低音增强", fontWeight = FontWeight.SemiBold, color = AppText)
+                        Text("低音增强", fontWeight = FontWeight.SemiBold, color = AppPalette.text)
                         Spacer(Modifier.weight(1f))
-                        Text("${state.bassStrength}", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                        Text("${state.bassStrength}", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                     }
                     Slider(
                         value = state.bassStrength.toFloat(),
@@ -222,12 +219,12 @@ fun EqualizerScreen(onBack: () -> Unit) {
                         colors = SliderDefaults.colors(
                             thumbColor = AppPrimary,
                             activeTrackColor = AppPrimary,
-                            inactiveTrackColor = AppSurface3,
+                            inactiveTrackColor = AppPalette.surface3,
                         ),
                     )
                     Text(
                         "「超重低音」预置会把这里拉到 900，也可以自己微调",
-                        color = AppMuted,
+                        color = AppPalette.muted,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -237,11 +234,11 @@ fun EqualizerScreen(onBack: () -> Unit) {
             item {
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("响度增强", fontWeight = FontWeight.SemiBold, color = AppText)
+                        Text("响度增强", fontWeight = FontWeight.SemiBold, color = AppPalette.text)
                         Spacer(Modifier.weight(1f))
                         Text(
                             if (state.loudnessGainMb == 0) "关" else "+${state.loudnessGainMb / 100f} dB",
-                            color = AppMuted,
+                            color = AppPalette.muted,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -252,7 +249,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
                         colors = SliderDefaults.colors(
                             thumbColor = AppPrimary,
                             activeTrackColor = AppPrimary,
-                            inactiveTrackColor = AppSurface3,
+                            inactiveTrackColor = AppPalette.surface3,
                         ),
                     )
                 }
@@ -263,7 +260,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
                     Text(
                         "说明：不同机型支持的频段数量不同（常见 5 段或 10 段），" +
                             "预置音效会按频响曲线自动适配到本机频段。",
-                        color = AppMuted,
+                        color = AppPalette.muted,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

@@ -41,20 +41,22 @@ import androidx.compose.ui.unit.dp
 import com.tgzjdv.music.ui.components.GlassIconButton
 import com.tgzjdv.music.ui.components.bouncyClickable
 import com.tgzjdv.music.ui.components.glassPanel
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.GlassTuningStore
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.theme.NavStyle
 import com.tgzjdv.music.ui.theme.NavStyleStore
+import com.tgzjdv.music.ui.theme.LocalIsExpressive
+import com.tgzjdv.music.ui.theme.ThemeMode
+import com.tgzjdv.music.ui.theme.ThemeModeStore
+import com.tgzjdv.music.ui.theme.segmentShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 设置：目前只有底部导航栏外观 */
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
     val current by NavStyleStore.style.collectAsState()
+    val themeMode by ThemeModeStore.mode.collectAsState()
     val translucency by GlassTuningStore.translucency.collectAsState()
     val perfMode by GlassTuningStore.perfMode.collectAsState()
 
@@ -73,7 +75,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 "设置",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = AppText,
+                color = AppPalette.text,
             )
         }
 
@@ -86,31 +88,69 @@ fun SettingsScreen(onBack: () -> Unit) {
                 "主题样式",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = AppText,
+                color = AppPalette.text,
                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
             Text(
                 "切换后立即生效，重启应用后保持选择。M3 Expressive 使用官方 Material3 Expressive 主题（配色 / 圆角 / 动效 / 底栏一起变）。",
                 style = MaterialTheme.typography.bodySmall,
-                color = AppMuted,
+                color = AppPalette.muted,
             )
             Spacer(Modifier.height(12.dp))
 
-            NavStyle.entries.forEach { style ->
+            // 分段列表（Expressive 下连成一张卡：外 28dp / 内 8dp 连接角）
+            NavStyle.entries.forEachIndexed { index, style ->
                 NavStyleOption(
                     style = style,
+                    index = index,
+                    count = NavStyle.entries.size,
                     selected = current == style,
                     onClick = { NavStyleStore.set(style) },
                 )
-                Spacer(Modifier.height(10.dp))
+                if (index < NavStyle.entries.size - 1) {
+                    Spacer(Modifier.height(if (LocalIsExpressive.current) 2.dp else 10.dp))
+                }
             }
 
             Spacer(Modifier.height(8.dp))
             Text(
                 "液态玻璃样式的设计取自本机「蓝河工具箱」的底部导航栏。",
                 style = MaterialTheme.typography.bodySmall,
-                color = AppMuted,
+                color = AppPalette.muted,
             )
+
+            Spacer(Modifier.height(20.dp))
+
+            // ---------- 明暗模式（仅 M3 Expressive 生效）----------
+            Text(
+                "主题模式",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = AppPalette.text,
+            )
+            Text(
+                if (LocalIsExpressive.current) {
+                    "仅对「M3 Expressive」生效；经典 / 液态玻璃恒为深色。"
+                } else {
+                    "切到「M3 Expressive」后，这里可以选浅色 / 深色 / 跟随系统。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = AppPalette.muted,
+            )
+            Spacer(Modifier.height(10.dp))
+            ThemeMode.entries.forEachIndexed { index, mode ->
+                ThemeModeOption(
+                    mode = mode,
+                    index = index,
+                    count = ThemeMode.entries.size,
+                    selected = themeMode == mode,
+                    enabled = LocalIsExpressive.current,
+                    onClick = { ThemeModeStore.set(mode) },
+                )
+                if (index < ThemeMode.entries.size - 1) {
+                    Spacer(Modifier.height(if (LocalIsExpressive.current) 2.dp else 10.dp))
+                }
+            }
 
             Spacer(Modifier.height(20.dp))
 
@@ -119,12 +159,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                 "玻璃通透度",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = AppText,
+                color = AppPalette.text,
             )
             Text(
                 "越大越通透：模糊、压暗、折射都会跟着减弱，拉到最大几乎完全透明，能原样看见背后的背景。",
                 style = MaterialTheme.typography.bodySmall,
-                color = AppMuted,
+                color = AppPalette.muted,
             )
             Slider(
                 value = translucency,
@@ -133,7 +173,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 colors = SliderDefaults.colors(
                     thumbColor = AppPrimary,
                     activeTrackColor = AppPrimary,
-                    inactiveTrackColor = AppSurface3,
+                    inactiveTrackColor = AppPalette.surface3,
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -141,13 +181,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("最实", style = MaterialTheme.typography.labelSmall, color = AppMuted)
+                Text("最实", style = MaterialTheme.typography.labelSmall, color = AppPalette.muted)
                 Text(
                     "${(translucency * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
                     color = AppPrimary,
                 )
-                Text("最通透", style = MaterialTheme.typography.labelSmall, color = AppMuted)
+                Text("最通透", style = MaterialTheme.typography.labelSmall, color = AppPalette.muted)
             }
 
             Spacer(Modifier.height(16.dp))
@@ -164,12 +204,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                         "流畅优先",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = AppText,
+                        color = AppPalette.text,
                     )
                     Text(
                         "模糊半径减半 + 不做液体折射。玻璃元素多、滑动发涩时打开。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = AppMuted,
+                        color = AppPalette.muted,
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -188,19 +228,33 @@ fun SettingsScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun NavStyleOption(style: NavStyle, selected: Boolean, onClick: () -> Unit) {
+private fun NavStyleOption(
+    style: NavStyle,
+    index: Int,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = segmentShape(index, count, outer = 28.dp, inner = 8.dp)
+    val expressive = LocalIsExpressive.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .glassPanel(
-                shape = RoundedCornerShape(16.dp),
-                fallback = if (selected) AppPrimary.copy(alpha = 0.10f) else AppSurface2,
+                shape = shape,
+                fallback = if (selected) AppPrimary.copy(alpha = 0.10f) else AppPalette.surface2,
                 tint = if (selected) AppPrimary.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.18f),
             )
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) AppPrimary.copy(alpha = 0.65f) else AppSurface3,
-                shape = RoundedCornerShape(16.dp),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                } else if (expressive) {
+                    MaterialTheme.colorScheme.outlineVariant
+                } else {
+                    AppPalette.surface3
+                },
+                shape = shape,
             )
             .bouncyClickable(onClick = onClick)
             .padding(14.dp),
@@ -212,16 +266,74 @@ private fun NavStyleOption(style: NavStyle, selected: Boolean, onClick: () -> Un
             Text(
                 style.label,
                 fontWeight = FontWeight.SemiBold,
-                color = if (selected) AppPrimary else AppText,
+                color = if (selected) MaterialTheme.colorScheme.primary else AppPalette.text,
             )
             Spacer(Modifier.height(2.dp))
-            Text(style.desc, style = MaterialTheme.typography.bodySmall, color = AppMuted)
+            Text(style.desc, style = MaterialTheme.typography.bodySmall, color = AppPalette.muted)
         }
         Spacer(Modifier.width(8.dp))
         Icon(
             if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
             contentDescription = null,
-            tint = if (selected) AppPrimary else AppMuted,
+            tint = if (selected) MaterialTheme.colorScheme.primary else AppPalette.muted,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/** 明暗模式的一个选项（分段列表样式） */
+@Composable
+private fun ThemeModeOption(
+    mode: ThemeMode,
+    index: Int,
+    count: Int,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = segmentShape(index, count, outer = 28.dp, inner = 8.dp)
+    val expressive = LocalIsExpressive.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(
+                shape = shape,
+                fallback = if (selected) AppPrimary.copy(alpha = 0.10f) else AppPalette.surface2,
+                tint = if (selected) AppPrimary.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.18f),
+            )
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                } else if (expressive) {
+                    MaterialTheme.colorScheme.outlineVariant
+                } else {
+                    AppPalette.surface3
+                },
+                shape = shape,
+            )
+            .bouncyClickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            mode.label,
+            fontWeight = FontWeight.SemiBold,
+            color = when {
+                !enabled -> AppPalette.muted
+                selected -> MaterialTheme.colorScheme.primary
+                else -> AppPalette.text
+            },
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = when {
+                !enabled -> AppPalette.muted.copy(alpha = 0.5f)
+                selected -> MaterialTheme.colorScheme.primary
+                else -> AppPalette.muted
+            },
             modifier = Modifier.size(20.dp),
         )
     }
@@ -290,7 +402,7 @@ private fun NavStylePreview(style: NavStyle) {
                     modifier = Modifier
                         .size(if (i == 0) 8.dp else 6.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (i == 0) AppPrimary else AppMuted.copy(alpha = 0.55f)),
+                        .background(if (i == 0) AppPrimary else AppPalette.muted.copy(alpha = 0.55f)),
                 )
             }
         }

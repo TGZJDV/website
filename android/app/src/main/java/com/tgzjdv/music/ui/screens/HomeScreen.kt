@@ -51,14 +51,12 @@ import com.tgzjdv.music.ui.components.glassCircle
 import com.tgzjdv.music.ui.components.bouncyClickable
 import com.tgzjdv.music.ui.components.glassPanel
 import com.tgzjdv.music.ui.theme.AppAccent
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.util.formatDuration
 import com.tgzjdv.music.util.formatRelative
 import com.tgzjdv.music.ui.theme.LocalIsExpressive
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 发现页：横幅 + 分类入口 + 最新上传 */
 @Composable
@@ -119,7 +117,7 @@ fun HomeScreen(
                 Text(
                     "上传你自己的音乐，与大家分享好听的声音",
                     style = MaterialTheme.typography.bodySmall,
-                    color = AppText.copy(alpha = 0.8f),
+                    color = AppPalette.text.copy(alpha = 0.8f),
                 )
                 Spacer(Modifier.height(14.dp))
                 Button(
@@ -147,12 +145,12 @@ fun HomeScreen(
                                     .padding(horizontal = 14.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(g.genre, style = MaterialTheme.typography.bodySmall, color = AppText)
+                                Text(g.genre, style = MaterialTheme.typography.bodySmall, color = AppPalette.text)
                                 Spacer(Modifier.width(5.dp))
                                 Text(
                                     g.count.toString(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = AppMuted,
+                                    color = AppPalette.muted,
                                 )
                             }
                         }
@@ -203,9 +201,9 @@ fun HomeScreen(
                         onClick = { PlayerManager.playQueue(latest) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = AppSurface2),
+                        colors = ButtonDefaults.buttonColors(containerColor = AppPalette.surface2),
                     ) {
-                        Text("播放全部", color = AppText)
+                        Text("播放全部", color = AppPalette.text)
                     }
                 }
             }
@@ -240,7 +238,7 @@ fun SongGridCard(song: Song, onPlay: () -> Unit, onDetail: () -> Unit) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "播放",
-                    tint = AppText,
+                    tint = AppPalette.text,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -260,14 +258,14 @@ fun SongGridCard(song: Song, onPlay: () -> Unit, onDetail: () -> Unit) {
         ) {
             Text(
                 text = song.displayArtist,
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(formatDuration(song.duration), color = AppMuted, style = MaterialTheme.typography.labelSmall)
+            Text(formatDuration(song.duration), color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
         }
-        Text(formatRelative(song.createdAt), color = AppMuted.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+        Text(formatRelative(song.createdAt), color = AppPalette.muted.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
     }
 }

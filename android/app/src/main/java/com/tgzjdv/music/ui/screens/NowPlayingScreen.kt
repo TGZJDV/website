@@ -87,18 +87,16 @@ import com.tgzjdv.music.ui.components.SongCover
 import com.tgzjdv.music.ui.components.glassCircle
 import com.tgzjdv.music.ui.components.glassPanel
 import com.tgzjdv.music.ui.components.lyricSourceLabel
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalGlassBackdrop
 import com.tgzjdv.music.util.formatDurationMs
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
+import com.tgzjdv.music.ui.theme.LocalIsExpressive
+import androidx.compose.foundation.shape.CircleShape
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -189,7 +187,7 @@ fun NowPlayingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text("当前没有正在播放的歌曲", color = AppMuted)
+            Text("当前没有正在播放的歌曲", color = AppPalette.muted)
             Spacer(Modifier.height(12.dp))
             Text("返回", color = AppPrimary, modifier = Modifier.clickable(onClick = onBack))
         }
@@ -316,7 +314,7 @@ fun NowPlayingScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(listOf(AppSurface2, AppSurface, Color.Black)),
+                        Brush.verticalGradient(listOf(AppPalette.surface2, AppPalette.surface, Color.Black)),
                     ),
             )
             val bgCover = ApiClient.coverUrl(song)
@@ -349,23 +347,23 @@ fun NowPlayingScreen(
                 icon = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = "返回",
                 onClick = onBack,
-                tint = AppMuted,
+                tint = AppPalette.muted,
             )
             Spacer(Modifier.width(6.dp))
-            Text("正在播放", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+            Text("正在播放", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.weight(1f))
-            Text(song.genre, color = AppMuted, style = MaterialTheme.typography.bodySmall)
+            Text(song.genre, color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
             // 睡眠定时器入口（月亮图标）：点开/收起下方的分段滑块面板；定时生效时高亮
             IconButton(onClick = { showSleepPanel = !showSleepPanel }) {
                 Icon(
                     Icons.Rounded.Bedtime,
                     contentDescription = "睡眠定时器",
-                    tint = if (sleepTimer.active || showSleepPanel) AppPrimary else AppMuted,
+                    tint = if (sleepTimer.active || showSleepPanel) AppPrimary else AppPalette.muted,
                 )
             }
             // 音效 / 均衡器入口
             IconButton(onClick = onEqualizer) {
-                Icon(Icons.Rounded.GraphicEq, contentDescription = "均衡器与音效", tint = AppMuted)
+                Icon(Icons.Rounded.GraphicEq, contentDescription = "均衡器与音效", tint = AppPalette.muted)
             }
         }
 
@@ -378,7 +376,7 @@ fun NowPlayingScreen(
                 modifier = Modifier
                     .padding(start = 4.dp, bottom = 4.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(AppSurface3)
+                    .background(AppPalette.surface3)
                     .clickable { SleepTimerStore.cancel() }
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
@@ -402,27 +400,36 @@ fun NowPlayingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(12.dp))
-            SongCover(song = song, size = 240.dp, corner = 18.dp)
+            // Expressive：封面更大、圆角更大（28dp）；老样式保持原尺寸
+            SongCover(
+                song = song,
+                size = if (LocalIsExpressive.current) 264.dp else 240.dp,
+                corner = if (LocalIsExpressive.current) 28.dp else 18.dp,
+            )
             Spacer(Modifier.height(16.dp))
             Text(
                 song.title,
-                style = MaterialTheme.typography.titleMedium,
+                style = if (LocalIsExpressive.current) {
+                    MaterialTheme.typography.headlineSmall
+                } else {
+                    MaterialTheme.typography.titleMedium
+                },
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
-            Text(song.displayArtist, color = AppMuted, style = MaterialTheme.typography.bodySmall)
+            Text(song.displayArtist, color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
         }
 
         // 歌词
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 lyricsLoading && lyricPreview == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("歌词加载中…", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                    Text("歌词加载中…", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                 }
                 displayLines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无歌词", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                    Text("暂无歌词", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                 }
                 else -> LazyColumn(
                     state = listState,
@@ -444,7 +451,7 @@ fun NowPlayingScreen(
                         item {
                             Text(
                                 "……仅预览前 ${displayLines.size} 行（共 ${truncated.totalLines} 行）",
-                                color = AppMuted,
+                                color = AppPalette.muted,
                                 style = MaterialTheme.typography.labelSmall,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 8.dp),
@@ -459,13 +466,13 @@ fun NowPlayingScreen(
             if (followPaused && displayTimed) {
                 Text(
                     text = "已暂停跟随 · 4 秒后恢复",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 6.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(AppSurface3)
+                        .background(AppPalette.surface3)
                         .padding(horizontal = 10.dp, vertical = 3.dp),
                 )
             }
@@ -504,7 +511,7 @@ fun NowPlayingScreen(
                     onClick = {
                         if (showLyricSources) showLyricSources = false else openLyricSources()
                     },
-                    tint = if (showLyricSources || lyricPreview != null) AppPrimary else AppMuted,
+                    tint = if (showLyricSources || lyricPreview != null) AppPrimary else AppPalette.muted,
                     size = 34.dp,
                     iconSize = 18.dp,
                 )
@@ -547,15 +554,15 @@ fun NowPlayingScreen(
                 colors = SliderDefaults.colors(
                     thumbColor = AppPrimary,
                     activeTrackColor = AppPrimary,
-                    inactiveTrackColor = AppSurface3,
+                    inactiveTrackColor = AppPalette.surface3,
                 ),
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(formatDurationMs(progressValue.toLong()), color = AppMuted, style = MaterialTheme.typography.labelSmall)
-                Text(formatDurationMs(state.durationMs), color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                Text(formatDurationMs(progressValue.toLong()), color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
+                Text(formatDurationMs(state.durationMs), color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
             }
         }
 
@@ -587,29 +594,46 @@ fun NowPlayingScreen(
                     Icon(
                         imageVector = if (favorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = "收藏",
-                        tint = if (favorited) AppPrimary else AppMuted,
+                        tint = if (favorited) AppPrimary else AppPalette.muted,
                     )
                 }
                 IconButton(onClick = { PlayerManager.prev() }) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一首", tint = AppText, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一首", tint = AppPalette.text, modifier = Modifier.size(34.dp))
                 }
                 Box(
                     modifier = Modifier
-                        .size(62.dp)
-                        // 经典样式 = 原来的白色实心圆；玻璃样式 = 圆形玻璃透镜
-                        .glassCircle(fallback = AppText)
-                        .clickable { PlayerManager.toggle() },
+                        // Expressive：实心主色大圆钮（官方 FilledIconButton 观感）；老样式保持原样
+                        .then(
+                            if (LocalIsExpressive.current) {
+                                Modifier
+                                    .size(72.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .clickable { PlayerManager.toggle() }
+                            } else {
+                                Modifier
+                                    .size(62.dp)
+                                    .glassCircle(fallback = AppPalette.text)
+                                    .clickable { PlayerManager.toggle() }
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (state.isPlaying) "暂停" else "播放",
-                        tint = if (LocalGlassBackdrop.current != null) Color.White else AppSurface,
-                        modifier = Modifier.size(34.dp),
+                        tint = if (LocalIsExpressive.current) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else if (LocalGlassBackdrop.current != null) {
+                            Color.White
+                        } else {
+                            AppPalette.surface
+                        },
+                        modifier = Modifier.size(if (LocalIsExpressive.current) 38.dp else 34.dp),
                     )
                 }
                 IconButton(onClick = { PlayerManager.next() }) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = AppText, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = AppPalette.text, modifier = Modifier.size(34.dp))
                 }
                 // 循环模式：关 → 列表循环 → 单曲循环
                 IconButton(onClick = { PlayerManager.cycleRepeatMode() }) {
@@ -620,7 +644,7 @@ fun NowPlayingScreen(
                             Icons.Rounded.Repeat
                         },
                         contentDescription = "循环模式",
-                        tint = if (state.repeatMode == androidx.media3.common.Player.REPEAT_MODE_OFF) AppMuted else AppPrimary,
+                        tint = if (state.repeatMode == androidx.media3.common.Player.REPEAT_MODE_OFF) AppPalette.muted else AppPrimary,
                     )
                 }
             }
@@ -657,7 +681,7 @@ private fun LyricLineItem(
         }
         Text(
             text = annotated,
-            color = AppText,
+            color = AppPalette.text,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
@@ -670,7 +694,7 @@ private fun LyricLineItem(
     } else {
         Text(
             text = line.text.ifBlank { "♪" },
-            color = if (active) AppText else AppMuted.copy(alpha = 0.55f),
+            color = if (active) AppPalette.text else AppPalette.muted.copy(alpha = 0.55f),
             style = if (active) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
             textAlign = TextAlign.Center,

@@ -51,15 +51,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.tgzjdv.music.playback.SleepTimerStore
 import com.tgzjdv.music.ui.theme.AppAccent
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 预设时长（分钟），最后一段是「自定义」 */
 private val PRESET_MINUTES = listOf(15, 30, 45, 60, 90)
@@ -103,12 +100,12 @@ fun SleepTimerPanel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "睡眠定时器",
-                color = AppText,
+                color = AppPalette.text,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            Text("到点暂停，不清队列", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+            Text("到点暂停，不清队列", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
         }
         Spacer(Modifier.height(8.dp))
 
@@ -162,7 +159,7 @@ fun SleepTimerPanel(
         ) {
             Text(
                 "播完当前曲目停止",
-                color = if (sleepTimer.stopAfterCurrent) AppPrimary else AppText,
+                color = if (sleepTimer.stopAfterCurrent) AppPrimary else AppPalette.text,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = if (sleepTimer.stopAfterCurrent) FontWeight.Medium else FontWeight.Normal,
                 modifier = Modifier.weight(1f),
@@ -221,7 +218,7 @@ private fun SegmentedSleepSlider(
             .height(40.dp)
             .onSizeChanged { containerWidthPx = it.width }
             .clip(RoundedCornerShape(50))
-            .background(AppSurface.copy(alpha = 0.55f))
+            .background(AppPalette.surface.copy(alpha = 0.55f))
             .pointerInput(segmentWidthPx) {
                 if (segmentWidthPx <= 0f) return@pointerInput
                 awaitEachGesture {
@@ -292,7 +289,7 @@ private fun SegmentedSleepSlider(
                 ) {
                     Text(
                         text = label,
-                        color = if (index == selectedIndex) Color.White else AppMuted,
+                        color = if (index == selectedIndex) Color.White else AppPalette.muted,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (index == selectedIndex) FontWeight.SemiBold else FontWeight.Normal,
                     )
@@ -317,7 +314,7 @@ private fun CustomMinutesRow(
         StepButton(text = "−", enabled = minutes > MIN_CUSTOM_MINUTES, onClick = onMinus)
         Text(
             text = "$minutes 分钟",
-            color = AppText,
+            color = AppPalette.text,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f),
@@ -341,13 +338,13 @@ private fun StepButton(text: String, enabled: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(if (enabled) AppSurface3 else AppSurface3.copy(alpha = 0.4f))
+            .background(if (enabled) AppPalette.surface3 else AppPalette.surface3.copy(alpha = 0.4f))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = if (enabled) AppText else AppMuted.copy(alpha = 0.6f),
+            color = if (enabled) AppPalette.text else AppPalette.muted.copy(alpha = 0.6f),
             style = MaterialTheme.typography.titleMedium,
         )
     }

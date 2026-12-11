@@ -32,11 +32,10 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.GlassTuningStore
 import com.tgzjdv.music.ui.theme.LocalGlassBackdrop
 import com.tgzjdv.music.ui.theme.LocalIsExpressive
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /*
  * ⚠️ 关于这里为什么**不能**采样内容层（崩溃排查记录，别踩第二次）
@@ -57,13 +56,13 @@ import com.tgzjdv.music.ui.theme.LocalIsExpressive
 /**
  * 通用「卡片 / 面板」材质。
  *
- * - **经典样式**（[LocalGlassBackdrop] 为 null）：`.clip(shape).background(AppSurface2)`
+ * - **经典样式**（[LocalGlassBackdrop] 为 null）：`.clip(shape).background(AppPalette.surface2)`
  * - **液态玻璃样式**：真玻璃 —— 模糊 + 透镜折射 + 通透 + 边缘高光 + 投影
  */
 @Composable
 fun Modifier.glassPanel(
     shape: Shape,
-    fallback: Color = AppSurface2,
+    fallback: Color = AppPalette.surface2,
     /** 玻璃之上的压暗层：亮背景下保证文字可读 */
     tint: Color = Color.Black.copy(alpha = 0.20f),
     blurRadius: Dp = 14.dp,
@@ -207,7 +206,7 @@ fun GlassIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
     iconSize: Dp = 22.dp,
-    tint: Color = AppText,
+    tint: Color = AppPalette.text,
 ) {
     Box(
         modifier = modifier

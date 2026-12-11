@@ -48,14 +48,11 @@ import com.tgzjdv.music.ui.components.EmptyState
 import com.tgzjdv.music.ui.components.ErrorState
 import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.glassPanel
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import kotlinx.coroutines.launch
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 我的歌单 */
 @Composable
@@ -94,7 +91,7 @@ fun PlaylistsScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text("请先登录查看你的歌单", color = AppMuted)
+            Text("请先登录查看你的歌单", color = AppPalette.muted)
             Spacer(Modifier.height(12.dp))
             Button(onClick = onLogin, shape = RoundedCornerShape(50)) { Text("去登录") }
         }
@@ -146,15 +143,15 @@ fun PlaylistsScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .glassPanel(appCardShape(10.dp), fallback = AppSurface3)
+                                .glassPanel(appCardShape(10.dp), fallback = AppPalette.surface3)
                                 .padding(12.dp),
                         ) {
-                            Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = AppMuted)
+                            Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = AppPalette.muted)
                         }
                         Spacer(Modifier.padding(horizontal = 8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(p.name, fontWeight = FontWeight.Medium)
-                            Text("${p.songCount} 首", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                            Text("${p.songCount} 首", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                         }
                         IconButton(onClick = {
                             scope.launch {
@@ -163,7 +160,7 @@ fun PlaylistsScreen(
                                     .onFailure { message = it.message }
                             }
                         }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "删除歌单", tint = AppMuted)
+                            Icon(Icons.Rounded.Delete, contentDescription = "删除歌单", tint = AppPalette.muted)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -180,7 +177,7 @@ fun PlaylistsScreen(
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    placeholder = { Text("歌单名称", color = AppMuted) },
+                    placeholder = { Text("歌单名称", color = AppPalette.muted) },
                     singleLine = true,
                 )
             },
@@ -201,7 +198,7 @@ fun PlaylistsScreen(
                     },
                 ) { Text("创建") }
             },
-            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("取消", color = AppMuted) } },
+            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("取消", color = AppPalette.muted) } },
         )
     }
 }

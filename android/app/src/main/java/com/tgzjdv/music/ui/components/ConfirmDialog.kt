@@ -22,10 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppText
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /**
  * 共用二次确认对话框（删除歌曲 / 退出登录等破坏性操作）。
@@ -51,20 +49,20 @@ fun ConfirmDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(AppSurface2, shape)
+                .background(AppPalette.surface2, shape)
                 .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
                 .padding(20.dp),
         ) {
             Text(
                 text = title,
-                color = AppText,
+                color = AppPalette.text,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.height(10.dp))
             Text(
                 text = message,
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.bodyMedium,
             )
             Spacer(Modifier.height(18.dp))
@@ -73,7 +71,7 @@ fun ConfirmDialog(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(onClick = onDismiss) {
-                    Text(dismissText, color = AppMuted, style = MaterialTheme.typography.labelLarge)
+                    Text(dismissText, color = AppPalette.muted, style = MaterialTheme.typography.labelLarge)
                 }
                 Spacer(Modifier.width(6.dp))
                 Button(

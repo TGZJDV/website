@@ -37,11 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgzjdv.music.playback.PlayerManager
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.GlassTuningStore
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
@@ -51,6 +47,7 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import com.tgzjdv.music.ui.theme.LocalIsExpressive
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 底部迷你播放条（点击进入全屏播放页） */
 @Composable
@@ -70,7 +67,7 @@ fun MiniPlayer(
     val content: @Composable () -> Unit = {
         Column {
             // 顶部进度细条
-            Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(AppSurface3)) {
+            Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(AppPalette.surface3)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progress)
@@ -91,7 +88,7 @@ fun MiniPlayer(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = song.title,
-                        color = AppText,
+                        color = AppPalette.text,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -99,7 +96,7 @@ fun MiniPlayer(
                     )
                     Text(
                         text = song.displayArtist,
-                        color = AppMuted,
+                        color = AppPalette.muted,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -143,7 +140,7 @@ fun MiniPlayer(
                         onClick = { PlayerManager.toggle() },
                         modifier = Modifier
                             .size(40.dp)
-                            .background(AppText, RoundedCornerShape(50)),
+                            .background(AppPalette.text, RoundedCornerShape(50)),
                     ) {
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -154,7 +151,7 @@ fun MiniPlayer(
                     }
                 }
                 IconButton(onClick = { PlayerManager.next() }) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = AppMuted)
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = AppPalette.muted)
                 }
             }
         }
@@ -210,7 +207,7 @@ fun MiniPlayer(
             content()
         }
     } else {
-        Surface(color = AppSurface2, tonalElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+        Surface(color = AppPalette.surface2, tonalElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
             content()
         }
     }

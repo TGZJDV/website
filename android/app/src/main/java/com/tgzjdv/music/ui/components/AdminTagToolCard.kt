@@ -51,13 +51,11 @@ import com.tgzjdv.music.data.AdminTagParsed
 import com.tgzjdv.music.data.AdminUpdateTagsRequest
 import com.tgzjdv.music.data.ApiClient
 import com.tgzjdv.music.data.Song
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.util.formatDurationMs
 import kotlinx.coroutines.launch
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 private const val TAB_LOCAL = 0
 private const val TAB_ONLINE = 1
@@ -94,7 +92,7 @@ fun AdminTagToolCard(
         Text("🏷 服务端标签工具", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Text(
             "本地解析音频内嵌标签，或联网搜网易云；勾选后写回服务端",
-            color = AppMuted,
+            color = AppPalette.muted,
             style = MaterialTheme.typography.labelSmall,
         )
         Spacer(Modifier.height(10.dp))
@@ -115,7 +113,7 @@ private fun TagSourceTabs(selected: Int, onSelect: (Int) -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(50))
-            .background(AppSurface3)
+            .background(AppPalette.surface3)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -151,7 +149,7 @@ private fun TagSourceTab(
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else AppMuted,
+            color = if (selected) Color.White else AppPalette.muted,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
         )
@@ -232,7 +230,7 @@ private fun LocalTagSection(
             Spacer(Modifier.height(8.dp))
             Text(
                 "服务端解析中…（要读文件头，最多十几秒）",
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -255,7 +253,7 @@ private fun LocalTagSection(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(onClick = { fetch() }, enabled = !loading && !applying) {
-                    Text("重新读取", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                    Text("重新读取", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
                 }
             }
 
@@ -301,7 +299,7 @@ private fun LocalTagSection(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "其它解析结果：" + readOnly.joinToString(" · "),
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -351,7 +349,7 @@ private fun LocalTagSection(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     if (picked.isEmpty()) "请先勾选要修改的字段" else "勾选的字段没有实际变化",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -437,7 +435,7 @@ private fun OnlineTagSection(
 
     Text(
         "当前：${currentSong.title} · ${currentSong.displayArtist}",
-        color = AppMuted,
+        color = AppPalette.muted,
         style = MaterialTheme.typography.labelSmall,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -448,7 +446,7 @@ private fun OnlineTagSection(
         OutlinedTextField(
             value = keyword,
             onValueChange = { keyword = it },
-            placeholder = { Text("歌名 + 歌手", color = AppMuted) },
+            placeholder = { Text("歌名 + 歌手", color = AppPalette.muted) },
             singleLine = true,
             shape = RoundedCornerShape(50),
             modifier = Modifier.weight(1f),
@@ -471,7 +469,7 @@ private fun OnlineTagSection(
         Spacer(Modifier.height(8.dp))
         Text(
             "「$query」的候选（${candidates.size}）",
-            color = AppMuted,
+            color = AppPalette.muted,
             style = MaterialTheme.typography.labelSmall,
         )
     }
@@ -493,7 +491,7 @@ private fun OnlineTagSection(
     val selectedCandidate = candidates.firstOrNull { it.sourceId == selectedId }
     if (selectedCandidate != null) {
         Spacer(Modifier.height(8.dp))
-        Text("应用哪些字段", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+        Text("应用哪些字段", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
         OnlinePickRow(
             label = "标题",
             value = selectedCandidate.title,
@@ -558,7 +556,7 @@ private fun OnlineTagSection(
             Spacer(Modifier.height(4.dp))
             Text(
                 if (!pickTitle && !pickArtist && !pickCover) "请先勾选要修改的字段" else "勾选的字段没有实际变化",
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.labelSmall,
             )
         }
@@ -588,13 +586,13 @@ private fun OnlineCandidateRow(
         RadioButton(
             selected = selected,
             onClick = onClick,
-            colors = RadioButtonDefaults.colors(selectedColor = AppPrimary, unselectedColor = AppMuted),
+            colors = RadioButtonDefaults.colors(selectedColor = AppPrimary, unselectedColor = AppPalette.muted),
         )
         Box(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(AppSurface3),
+                .background(AppPalette.surface3),
             contentAlignment = Alignment.Center,
         ) {
             if (candidate.coverUrl != null) {
@@ -605,14 +603,14 @@ private fun OnlineCandidateRow(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Text("♪", color = AppMuted, style = MaterialTheme.typography.titleMedium)
+                Text("♪", color = AppPalette.muted, style = MaterialTheme.typography.titleMedium)
             }
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = candidate.title,
-                color = if (selected) AppPrimary else AppText,
+                color = if (selected) AppPrimary else AppPalette.text,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
@@ -620,14 +618,14 @@ private fun OnlineCandidateRow(
             )
             Text(
                 text = "${candidate.artist} · ${candidate.album ?: "未知专辑"}",
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(6.dp))
-        Text(durationText, color = AppMuted, style = MaterialTheme.typography.labelSmall)
+        Text(durationText, color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -648,10 +646,10 @@ private fun OnlinePickRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
-            colors = CheckboxDefaults.colors(checkedColor = AppPrimary, uncheckedColor = AppMuted),
+            colors = CheckboxDefaults.colors(checkedColor = AppPrimary, uncheckedColor = AppPalette.muted),
         )
         Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
-            Text(label, color = AppMuted, style = MaterialTheme.typography.labelSmall)
+            Text(label, color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
             Text(
                 text = value.ifBlank { "（空）" },
                 color = AppPrimary,
@@ -687,18 +685,18 @@ private fun TagFieldRow(
             checked = checked && hasValue,
             onCheckedChange = onCheckedChange,
             enabled = enabled && hasValue,
-            colors = CheckboxDefaults.colors(checkedColor = AppPrimary, uncheckedColor = AppMuted),
+            colors = CheckboxDefaults.colors(checkedColor = AppPrimary, uncheckedColor = AppPalette.muted),
         )
         Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
             Text(
                 text = "$label 当前：${current.ifBlank { "（空）" }}",
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (parsedValue == null) {
-                Text("未解析到", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                Text("未解析到", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
             } else {
                 Text(
                     text = "解析：$parsedValue",
@@ -737,17 +735,17 @@ private fun TagCoverRow(
             checked = checked && hasNewCover,
             onCheckedChange = onCheckedChange,
             enabled = enabled && hasNewCover,
-            colors = CheckboxDefaults.colors(checkedColor = AppPrimary, uncheckedColor = AppMuted),
+            colors = CheckboxDefaults.colors(checkedColor = AppPrimary, uncheckedColor = AppPalette.muted),
         )
         Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
-            Text("封面", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+            Text("封面", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
             Text(
                 text = when {
                     !hasNewCover -> "未解析到内嵌封面"
                     previewUrl != null -> "解析到新封面（${parsed.coverMime ?: "图片"}）"
                     else -> "解析到新封面，应用后生效"
                 },
-                color = if (hasNewCover) AppPrimary else AppMuted,
+                color = if (hasNewCover) AppPrimary else AppPalette.muted,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -759,7 +757,7 @@ private fun TagCoverRow(
                 modifier = Modifier
                     .size(46.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(AppSurface3),
+                    .background(AppPalette.surface3),
                 contentAlignment = Alignment.Center,
             ) {
                 AsyncImage(

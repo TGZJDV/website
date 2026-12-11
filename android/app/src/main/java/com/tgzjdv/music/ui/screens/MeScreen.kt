@@ -68,15 +68,12 @@ import com.tgzjdv.music.ui.components.UserAvatar
 import com.tgzjdv.music.ui.components.bouncyClickable
 import com.tgzjdv.music.ui.components.glassPanel
 import com.tgzjdv.music.ui.theme.AppAccent
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.theme.NavStyleStore
 import kotlinx.coroutines.launch
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 个人中心：资料 + 管理入口 + 我的上传 / 我的收藏 */
 @Composable
@@ -168,7 +165,7 @@ fun MeScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text("请先登录", color = AppMuted)
+            Text("请先登录", color = AppPalette.muted)
             Spacer(Modifier.height(12.dp))
             Button(onClick = onLogin, shape = RoundedCornerShape(50)) { Text("去登录") }
         }
@@ -188,14 +185,14 @@ fun MeScreen(
                     text = "我的",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = AppText,
+                    color = AppPalette.text,
                     modifier = Modifier.weight(1f),
                 )
                 GlassIconButton(
                     icon = Icons.AutoMirrored.Rounded.Logout,
                     contentDescription = "退出登录",
                     onClick = { showLogoutConfirm = true },
-                    tint = AppMuted,
+                    tint = AppPalette.muted,
                 )
             }
         }
@@ -226,7 +223,7 @@ fun MeScreen(
                             TitleBadge(user!!.title!!)
                         }
                     }
-                    Text(user!!.email, color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                    Text(user!!.email, color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -275,14 +272,14 @@ fun MeScreen(
                     Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = AppPrimary)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("🌐 导入在线歌曲", fontWeight = FontWeight.SemiBold, color = AppText)
+                        Text("🌐 导入在线歌曲", fontWeight = FontWeight.SemiBold, color = AppPalette.text)
                         Text(
                             "搜网易云 · 试听 · 保存到曲库",
-                            color = AppMuted,
+                            color = AppPalette.muted,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppMuted)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppPalette.muted)
                 }
             }
         }
@@ -301,14 +298,14 @@ fun MeScreen(
                 Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = AppPrimary)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("均衡器与音效", fontWeight = FontWeight.SemiBold, color = AppText)
+                    Text("均衡器与音效", fontWeight = FontWeight.SemiBold, color = AppPalette.text)
                     Text(
                         "超重低音 / 低音增强 / 人声 / 摇滚 等预置",
-                        color = AppMuted,
+                        color = AppPalette.muted,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppMuted)
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppPalette.muted)
             }
         }
 
@@ -326,14 +323,14 @@ fun MeScreen(
                 Icon(Icons.Rounded.Palette, contentDescription = null, tint = AppPrimary)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("设置", fontWeight = FontWeight.SemiBold, color = AppText)
+                    Text("设置", fontWeight = FontWeight.SemiBold, color = AppPalette.text)
                     Text(
                         "底部导航栏样式：当前「${navStyle.label}」",
-                        color = AppMuted,
+                        color = AppPalette.muted,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppMuted)
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppPalette.muted)
             }
         }
 
@@ -358,11 +355,11 @@ fun MeScreen(
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = AppMuted)
+                                Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = AppPalette.muted)
                                 Spacer(Modifier.width(8.dp))
                                 Column {
                                     Text(p.name, style = MaterialTheme.typography.bodyMedium)
-                                    Text("${p.songCount} 首", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                                    Text("${p.songCount} 首", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -417,7 +414,7 @@ fun MeScreen(
                         onMore = { onSongDetail(song.id) },
                         trailing = {
                             IconButton(onClick = { pendingDelete = song }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = AppMuted)
+                                Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = AppPalette.muted)
                             }
                         },
                     )
@@ -447,7 +444,7 @@ fun MeScreen(
                                         .onFailure { message = it.message }
                                 }
                             }) {
-                                Icon(Icons.Rounded.FavoriteBorder, contentDescription = "取消收藏", tint = AppMuted)
+                                Icon(Icons.Rounded.FavoriteBorder, contentDescription = "取消收藏", tint = AppPalette.muted)
                             }
                         },
                     )
@@ -498,7 +495,7 @@ fun MeScreen(
 private fun TabText(text: String, active: Boolean, onClick: () -> Unit) {
     Text(
         text = text,
-        color = if (active) AppPrimary else AppMuted,
+        color = if (active) AppPrimary else AppPalette.muted,
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.bouncyClickable(onClick = onClick),

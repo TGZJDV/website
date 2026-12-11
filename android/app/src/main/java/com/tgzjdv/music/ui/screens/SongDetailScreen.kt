@@ -60,15 +60,13 @@ import com.tgzjdv.music.ui.components.SongCover
 import com.tgzjdv.music.ui.components.TitleBadge
 import com.tgzjdv.music.ui.components.UserAvatar
 import com.tgzjdv.music.ui.components.glassPanel
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.util.formatDuration
 import com.tgzjdv.music.util.formatRelative
 import kotlinx.coroutines.launch
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 歌曲详情：播放 / 收藏 / 加入歌单 / 删除 / 评论 */
 @Composable
@@ -134,14 +132,14 @@ fun SongDetailScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "${s.displayArtist} · ${s.genre} · ${formatDuration(s.duration)}",
-                            color = AppMuted,
+                            color = AppPalette.muted,
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "上传者：${s.uploaderName ?: "未知"}",
-                                color = AppMuted,
+                                color = AppPalette.muted,
                                 style = MaterialTheme.typography.labelSmall,
                             )
                             if (!s.uploaderTitle.isNullOrBlank()) {
@@ -151,7 +149,7 @@ fun SongDetailScreen(
                         }
                         Text(
                             "${formatRelative(s.createdAt)} · ♥ $favoriteCount",
-                            color = AppMuted,
+                            color = AppPalette.muted,
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
@@ -189,7 +187,7 @@ fun SongDetailScreen(
                         Icon(
                             imageVector = if (favorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "收藏",
-                            tint = if (favorited) AppPrimary else AppMuted,
+                            tint = if (favorited) AppPrimary else AppPalette.muted,
                         )
                     }
                     IconButton(onClick = {
@@ -203,11 +201,11 @@ fun SongDetailScreen(
                                 .onFailure { message = it.message }
                         }
                     }) {
-                        Icon(Icons.Rounded.QueueMusic, contentDescription = "加入歌单", tint = AppMuted)
+                        Icon(Icons.Rounded.QueueMusic, contentDescription = "加入歌单", tint = AppPalette.muted)
                     }
                     if (user != null && user?.id == s.uploaderId) {
                         IconButton(onClick = { showDeleteConfirm = true }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = AppMuted)
+                            Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = AppPalette.muted)
                         }
                     }
                 }
@@ -246,17 +244,17 @@ fun SongDetailScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "写入 NFC 标签",
-                                color = AppText,
+                                color = AppPalette.text,
                                 fontWeight = FontWeight.SemiBold,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
                                 text = "贴一下标签，手机一碰就打开 App 播放这首歌",
-                                color = AppMuted,
+                                color = AppPalette.muted,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppMuted)
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AppPalette.muted)
                     }
                 }
 
@@ -272,7 +270,7 @@ fun SongDetailScreen(
                     OutlinedTextField(
                         value = newComment,
                         onValueChange = { newComment = it },
-                        placeholder = { Text(if (user != null) "说点什么…" else "登录后参与评论", color = AppMuted) },
+                        placeholder = { Text(if (user != null) "说点什么…" else "登录后参与评论", color = AppPalette.muted) },
                         singleLine = true,
                         shape = RoundedCornerShape(50),
                         modifier = Modifier.weight(1f),
@@ -301,7 +299,7 @@ fun SongDetailScreen(
 
                 Spacer(Modifier.height(12.dp))
                 if (comments.isEmpty()) {
-                    Text("还没有评论，来抢沙发～", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                    Text("还没有评论，来抢沙发～", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                 } else {
                     comments.forEach { c ->
                         Row(
@@ -324,11 +322,11 @@ fun SongDetailScreen(
                                         TitleBadge(c.title)
                                     }
                                     Spacer(Modifier.weight(1f))
-                                    Text(formatRelative(c.createdAt), color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                                    Text(formatRelative(c.createdAt), color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
                                     if (user != null && user?.id == c.userId) {
                                         Text(
                                             "删除",
-                                            color = AppMuted,
+                                            color = AppPalette.muted,
                                             style = MaterialTheme.typography.labelSmall,
                                             modifier = Modifier
                                                 .padding(start = 8.dp)
@@ -359,7 +357,7 @@ fun SongDetailScreen(
             text = {
                 Column {
                     if (playlists.isEmpty()) {
-                        Text("还没有播放列表，去「歌单」页创建一个吧", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                        Text("还没有播放列表，去「歌单」页创建一个吧", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                     } else {
                         playlists.forEach { p ->
                             Row(
@@ -378,7 +376,7 @@ fun SongDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(p.name, modifier = Modifier.weight(1f))
-                                Text("${p.songCount} 首", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                                Text("${p.songCount} 首", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }

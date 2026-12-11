@@ -56,3 +56,30 @@ object NavStyleStore {
         _style.value = style
     }
 }
+
+/**
+ * 明暗模式设置（只对「M3 Expressive」生效；经典/液态玻璃恒为深色）。
+ * 与 [NavStyleStore] 共用同一个 SharedPreferences 文件。
+ */
+object ThemeModeStore {
+
+    private const val PREFS = "appearance"
+    private const val KEY_THEME_MODE = "theme_mode"
+
+    private var prefs: SharedPreferences? = null
+
+    private val _mode = MutableStateFlow(ThemeMode.SYSTEM)
+    val mode: StateFlow<ThemeMode> = _mode.asStateFlow()
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs = p
+        _mode.value = ThemeMode.fromKey(p.getString(KEY_THEME_MODE, null))
+    }
+
+    fun set(mode: ThemeMode) {
+        prefs?.edit()?.putString(KEY_THEME_MODE, mode.name)?.apply()
+        _mode.value = mode
+    }
+}

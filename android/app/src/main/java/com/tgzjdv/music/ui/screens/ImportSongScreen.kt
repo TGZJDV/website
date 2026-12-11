@@ -70,10 +70,7 @@ import com.tgzjdv.music.ui.components.ErrorState
 import com.tgzjdv.music.ui.components.GlassIconButton
 import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.glassPanel
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.util.formatDurationMs
 import kotlinx.coroutines.CancellationException
@@ -82,6 +79,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 试听用的独立播放器持有者：不参与 Compose 状态，避免每次 state 变化都触发重组 */
 private class PreviewAudioHolder {
@@ -421,14 +419,14 @@ fun ImportSongScreen(onBack: () -> Unit) {
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = "返回",
                 onClick = onBack,
-                tint = AppMuted,
+                tint = AppPalette.muted,
             )
             Spacer(Modifier.width(6.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text("导入在线歌曲", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
                     "管理员 · 从网易云搜索并保存到曲库",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -442,7 +440,7 @@ fun ImportSongScreen(onBack: () -> Unit) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜歌名 / 歌手", color = AppMuted) },
+                placeholder = { Text("搜歌名 / 歌手", color = AppPalette.muted) },
                 singleLine = true,
                 shape = RoundedCornerShape(50),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -536,7 +534,7 @@ fun ImportSongScreen(onBack: () -> Unit) {
                 !searched -> item(key = "hint") {
                     Text(
                         "输入关键词搜索网易云曲库",
-                        color = AppMuted,
+                        color = AppPalette.muted,
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
@@ -574,7 +572,7 @@ private fun PreviewLoadingCard() {
         Spacer(Modifier.width(10.dp))
         Text(
             "正在获取音源信息…（VIP/无版权会稍慢）",
-            color = AppMuted,
+            color = AppPalette.muted,
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -598,8 +596,8 @@ private fun PreviewErrorCard(
             Button(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = AppSurface3),
-            ) { Text("关闭", color = AppMuted) }
+                colors = ButtonDefaults.buttonColors(containerColor = AppPalette.surface3),
+            ) { Text("关闭", color = AppPalette.muted) }
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = onRetry,
@@ -648,7 +646,7 @@ private fun ImportPreviewPanel(
                 modifier = Modifier
                     .size(120.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(AppSurface3),
+                    .background(AppPalette.surface3),
                 contentAlignment = Alignment.Center,
             ) {
                 if (preview.coverUrl != null) {
@@ -659,7 +657,7 @@ private fun ImportPreviewPanel(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Text("♪", color = AppMuted, style = MaterialTheme.typography.headlineSmall)
+                    Text("♪", color = AppPalette.muted, style = MaterialTheme.typography.headlineSmall)
                 }
             }
             Spacer(Modifier.width(12.dp))
@@ -667,7 +665,7 @@ private fun ImportPreviewPanel(
                 Row(verticalAlignment = Alignment.Top) {
                     Text(
                         text = preview.title.ifBlank { "（未知歌名）" },
-                        color = AppText,
+                        color = AppPalette.text,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
@@ -675,26 +673,26 @@ private fun ImportPreviewPanel(
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(onClick = onDismiss, enabled = !saving) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭预览", tint = AppMuted)
+                        Icon(Icons.Rounded.Close, contentDescription = "关闭预览", tint = AppPalette.muted)
                     }
                 }
                 Text(
                     text = preview.artist.ifBlank { "未知歌手" },
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = preview.album ?: "未知专辑",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "时长 ${durationText(preview.durationMs)}",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -734,7 +732,7 @@ private fun ImportPreviewPanel(
                     enabled = !saving,
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = AppSurface3,
+                        containerColor = AppPalette.surface3,
                         contentColor = AppPrimary,
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -765,7 +763,7 @@ private fun ImportPreviewPanel(
                         enabled = !saving,
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = AppSurface3,
+                            containerColor = AppPalette.surface3,
                             contentColor = AppPrimary,
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -793,7 +791,7 @@ private fun ImportPreviewPanel(
                             strokeWidth = 2.dp,
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("准备中…", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                        Text("准备中…", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
                     } else {
                         Button(
                             onClick = onTogglePlay,
@@ -880,8 +878,8 @@ private fun SaveProgressBlock(
                 onClick = onCancel,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AppSurface3,
-                    contentColor = AppMuted,
+                    containerColor = AppPalette.surface3,
+                    contentColor = AppPalette.muted,
                 ),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
             ) { Text("取消", style = MaterialTheme.typography.labelSmall) }
@@ -896,7 +894,7 @@ private fun SaveProgressBlock(
                         .fillMaxWidth()
                         .height(4.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(AppSurface3),
+                        .background(AppPalette.surface3),
                 ) {
                     Box(
                         modifier = Modifier
@@ -933,7 +931,7 @@ private fun ImportCandidateRow(
             modifier = Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(AppSurface3),
+                .background(AppPalette.surface3),
             contentAlignment = Alignment.Center,
         ) {
             if (candidate.coverUrl != null) {
@@ -944,7 +942,7 @@ private fun ImportCandidateRow(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Text("♪", color = AppMuted, style = MaterialTheme.typography.titleMedium)
+                Text("♪", color = AppPalette.muted, style = MaterialTheme.typography.titleMedium)
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -952,7 +950,7 @@ private fun ImportCandidateRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = candidate.title.ifBlank { "（未知歌名）" },
-                    color = if (selected) AppPrimary else AppText,
+                    color = if (selected) AppPrimary else AppPalette.text,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -974,14 +972,14 @@ private fun ImportCandidateRow(
             }
             Text(
                 text = candidate.artist.ifBlank { "未知歌手" },
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = candidate.album ?: "未知专辑",
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -990,7 +988,7 @@ private fun ImportCandidateRow(
         Spacer(Modifier.width(6.dp))
         Text(
             text = durationText(candidate.durationMs),
-            color = AppMuted,
+            color = AppPalette.muted,
             style = MaterialTheme.typography.labelSmall,
         )
     }

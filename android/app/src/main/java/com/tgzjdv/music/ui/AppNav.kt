@@ -61,12 +61,7 @@ import com.tgzjdv.music.ui.screens.SearchScreen
 import com.tgzjdv.music.ui.screens.SettingsScreen
 import com.tgzjdv.music.ui.screens.SongDetailScreen
 import com.tgzjdv.music.ui.screens.UploadScreen
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.theme.LocalGlassBackdrop
 import com.tgzjdv.music.ui.theme.NavStyle
@@ -83,6 +78,13 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.platform.LocalContext
+import com.tgzjdv.music.ui.theme.AppPalette
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import com.tgzjdv.music.ui.theme.LocalIsExpressive
 
 /** 路由表 */
 object Routes {
@@ -173,7 +175,7 @@ fun AppRoot() {
         containerColor = if (navStyle == NavStyle.M3_EXPRESSIVE) {
             MaterialTheme.colorScheme.background
         } else {
-            AppSurface
+            AppPalette.surface
         },
         bottomBar = {
             // 经典样式仍走 Scaffold 的 bottomBar（预留空间，行为与改动前一致）
@@ -224,10 +226,57 @@ fun AppRoot() {
                     // 背景采样层里的背景图整个盖住，用户就看不到自己设的背景。
                     AppBackground(bgState)
 
+                    // 过渡 spec 必须在 composable 作用域先取好（transition lambda 不是 Composable）
+                    val expressiveNow = LocalIsExpressive.current
+                    val navSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+                    val navEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+
                     NavHost(
                         navController = nav,
                         startDestination = Routes.HOME,
                         modifier = Modifier.fillMaxSize().padding(padding),
+                        // M3 Expressive：整页「缩放+淡入」切换（参考 InstallerX 的 ScaleNavTransition）；
+                        // 其余样式保持系统默认过渡，行为不变。
+                        enterTransition = {
+                            if (expressiveNow) {
+                                scaleIn(
+                                    initialScale = 0.92f,
+                                    animationSpec = navSpatial,
+                                ) + fadeIn(animationSpec = navEffects)
+                            } else {
+                                fadeIn()
+                            }
+                        },
+                        exitTransition = {
+                            if (expressiveNow) {
+                                scaleOut(
+                                    targetScale = 1.04f,
+                                    animationSpec = navSpatial,
+                                ) + fadeOut(animationSpec = navEffects)
+                            } else {
+                                fadeOut()
+                            }
+                        },
+                        popEnterTransition = {
+                            if (expressiveNow) {
+                                scaleIn(
+                                    initialScale = 1.04f,
+                                    animationSpec = navSpatial,
+                                ) + fadeIn(animationSpec = navEffects)
+                            } else {
+                                fadeIn()
+                            }
+                        },
+                        popExitTransition = {
+                            if (expressiveNow) {
+                                scaleOut(
+                                    targetScale = 0.92f,
+                                    animationSpec = navSpatial,
+                                ) + fadeOut(animationSpec = navEffects)
+                            } else {
+                                fadeOut()
+                            }
+                        },
                     ) {
                 composable(Routes.HOME) {
                     HomeScreen(
@@ -364,7 +413,7 @@ fun AppRoot() {
 private fun BottomNavBar(nav: NavHostController, currentRoute: String?) {
     val selectedIndex = navDestIndex(currentRoute)
 
-    NavigationBar(containerColor = AppSurface2) {
+    NavigationBar(containerColor = AppPalette.surface2) {
         appNavDests.forEachIndexed { index, item ->
             val selected = index == selectedIndex
             NavigationBarItem(
@@ -375,9 +424,9 @@ private fun BottomNavBar(nav: NavHostController, currentRoute: String?) {
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = AppPrimary,
                     selectedTextColor = AppPrimary,
-                    unselectedIconColor = AppMuted,
-                    unselectedTextColor = AppMuted,
-                    indicatorColor = AppSurface3,
+                    unselectedIconColor = AppPalette.muted,
+                    unselectedTextColor = AppPalette.muted,
+                    indicatorColor = AppPalette.surface3,
                 ),
             )
         }
@@ -420,7 +469,7 @@ private fun AppBackground(bgState: BackgroundStore.State, cheap: Boolean = false
     //   原来 4 层全屏填充（底色 + 图 + 压暗 + 径向光）
     //   → 现在 2 层（底色 + 带压暗滤镜的图）
     // 压暗用 ColorFilter 直接合进图片那一次绘制，省掉一整层全屏填充。
-    Box(modifier = Modifier.fillMaxSize().background(AppSurface))
+    Box(modifier = Modifier.fillMaxSize().background(AppPalette.surface))
 
     if (model != null) {
         AsyncImage(

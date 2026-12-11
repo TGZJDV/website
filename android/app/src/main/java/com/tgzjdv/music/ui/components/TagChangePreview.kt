@@ -27,11 +27,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /**
  * 预览用的一行「字段变更」。
@@ -58,7 +55,7 @@ data class TagPreviewField(
  * 标签工具「应用前效果预览」卡片。
  *
  * 本地解析 / 网易云搜索两个 Tab 共用：数据来源不同（parsed 的 coverUrl / 候选的 coverUrl），
- * 展示逻辑完全一致。纯展示组件 + 内嵌 AppSurface2 次级卡片，不用 Dialog / ModalBottomSheet
+ * 展示逻辑完全一致。纯展示组件 + 内嵌 AppPalette.surface2 次级卡片，不用 Dialog / ModalBottomSheet
  * （跨 window 采样玻璃层会画错/崩）。
  *
  * @param currentCoverUrl 当前封面地址（带 ?v= 缓存戳）
@@ -83,12 +80,12 @@ fun TagEffectPreview(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(AppSurface2.copy(alpha = 0.92f))
+            .background(AppPalette.surface2.copy(alpha = 0.92f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Text(
             text = "应用前预览",
-            color = AppMuted,
+            color = AppPalette.muted,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
         )
@@ -109,7 +106,7 @@ fun TagEffectPreview(
             )
             Text(
                 text = "→",
-                color = AppMuted,
+                color = AppPalette.muted,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 14.dp),
             )
@@ -146,7 +143,7 @@ private fun CoverCompareCell(
             modifier = Modifier
                 .size(100.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(AppSurface3),
+                .background(AppPalette.surface3),
             contentAlignment = Alignment.Center,
         ) {
             if (url != null) {
@@ -163,11 +160,11 @@ private fun CoverCompareCell(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.alpha(0.45f),
                 ) {
-                    Text("♪", color = AppMuted, style = MaterialTheme.typography.headlineSmall)
+                    Text("♪", color = AppPalette.muted, style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = placeholder,
-                        color = AppMuted,
+                        color = AppPalette.muted,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                     )
@@ -176,7 +173,7 @@ private fun CoverCompareCell(
             if (badge != null) {
                 Text(
                     text = badge,
-                    color = AppText,
+                    color = AppPalette.text,
                     style = MaterialTheme.typography.labelSmall,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
@@ -188,7 +185,7 @@ private fun CoverCompareCell(
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text(label, color = AppMuted, style = MaterialTheme.typography.labelSmall)
+        Text(label, color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -204,13 +201,13 @@ private fun PreviewFieldRow(field: TagPreviewField) {
     when {
         !field.applied || target == null -> {
             nextText = "保持不变"
-            nextColor = AppMuted
+            nextColor = AppPalette.muted
             nextBold = false
         }
 
         same -> {
             nextText = "相同"
-            nextColor = AppMuted
+            nextColor = AppPalette.muted
             nextBold = false
         }
 
@@ -227,13 +224,13 @@ private fun PreviewFieldRow(field: TagPreviewField) {
     ) {
         Text(
             text = field.label,
-            color = AppMuted,
+            color = AppPalette.muted,
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.width(36.dp),
         )
         Text(
             text = field.current.ifBlank { "（空）" },
-            color = AppMuted,
+            color = AppPalette.muted,
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -241,7 +238,7 @@ private fun PreviewFieldRow(field: TagPreviewField) {
         )
         Text(
             text = "→",
-            color = AppMuted.copy(alpha = 0.7f),
+            color = AppPalette.muted.copy(alpha = 0.7f),
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 6.dp),
         )

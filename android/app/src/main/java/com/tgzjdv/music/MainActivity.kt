@@ -25,6 +25,7 @@ import com.tgzjdv.music.session.AppSession
 import com.tgzjdv.music.ui.AppRoot
 import com.tgzjdv.music.ui.theme.FamousMusicTheme
 import com.tgzjdv.music.ui.theme.NavStyleStore
+import com.tgzjdv.music.ui.theme.ThemeModeStore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,7 +38,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             // 外观风格：经典 / 液态玻璃 / M3 Expressive（设置页可切，NavStyleStore 持久化）
             val navStyle by NavStyleStore.style.collectAsState()
-            FamousMusicTheme(style = navStyle) {
+            // 明暗模式（只作用于 M3 Expressive）
+            val themeMode by ThemeModeStore.mode.collectAsState()
+            FamousMusicTheme(style = navStyle, themeMode = themeMode) {
                 LaunchedEffect(Unit) { AppSession.refresh() }
                 NotificationPermission()
                 AppRoot()

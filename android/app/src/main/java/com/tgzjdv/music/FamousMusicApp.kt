@@ -11,6 +11,7 @@ import com.tgzjdv.music.data.TokenStore
 import com.tgzjdv.music.data.UapiKeyStore
 import com.tgzjdv.music.ui.theme.GlassTuningStore
 import com.tgzjdv.music.ui.theme.NavStyleStore
+import com.tgzjdv.music.ui.theme.ThemeModeStore
 import java.io.File
 
 /**
@@ -26,8 +27,10 @@ class FamousMusicApp : Application(), ImageLoaderFactory {
         TokenStore.init(this)
         // HTTP 响应缓存（磁盘层放在 cacheDir/http，冷启动也能秒出列表）
         ApiClient.initCache(this)
-        // 底部导航栏样式（经典 / 液态玻璃）
+        // 底部导航栏样式（经典 / 液态玻璃 / M3 Expressive）
         NavStyleStore.init(this)
+        // 明暗模式（仅 M3 Expressive 生效）
+        ThemeModeStore.init(this)
         // 玻璃通透度
         GlassTuningStore.init(this)
         // 自定义背景（本地相册 / UAPI 随机图片）与 UAPI 密钥

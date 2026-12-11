@@ -42,12 +42,10 @@ import com.tgzjdv.music.ui.components.EmptyState
 import com.tgzjdv.music.ui.components.ErrorState
 import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.SongRow
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppText
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 歌单详情 */
 @Composable
@@ -89,7 +87,7 @@ fun PlaylistDetailScreen(
                 )
                 Text(
                     text = "${playlist?.ownerName ?: ""} 创建 · ${songs.size} 首",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -112,7 +110,7 @@ fun PlaylistDetailScreen(
                             .onFailure { error = it.message }
                     }
                 }) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "删除歌单", tint = AppMuted)
+                    Icon(Icons.Rounded.Delete, contentDescription = "删除歌单", tint = AppPalette.muted)
                 }
             }
         }
@@ -142,7 +140,7 @@ fun PlaylistDetailScreen(
                                     Icon(
                                         Icons.Rounded.RemoveCircleOutline,
                                         contentDescription = "移除",
-                                        tint = AppMuted,
+                                        tint = AppPalette.muted,
                                     )
                                 }
                             }

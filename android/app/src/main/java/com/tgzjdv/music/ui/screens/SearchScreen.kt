@@ -40,11 +40,9 @@ import com.tgzjdv.music.ui.components.ErrorState
 import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.SongRow
 import com.tgzjdv.music.ui.components.glassPanel
-import com.tgzjdv.music.ui.theme.AppMuted
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppSurface3
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 搜索页 */
 @Composable
@@ -101,7 +99,7 @@ fun SearchScreen(onSongDetail: (Int) -> Unit) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("输入歌名或歌手…", color = AppMuted) },
+            placeholder = { Text("输入歌名或歌手…", color = AppPalette.muted) },
             singleLine = true,
             shape = RoundedCornerShape(percent = 50),
             // 容器与描边都透明：玻璃由 glassPanel 提供，避免两层底色互相盖住
@@ -113,7 +111,7 @@ fun SearchScreen(onSongDetail: (Int) -> Unit) {
             ),
             trailingIcon = {
                 IconButton(onClick = { search(query) }) {
-                    Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = AppMuted)
+                    Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = AppPalette.muted)
                 }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -131,7 +129,7 @@ fun SearchScreen(onSongDetail: (Int) -> Unit) {
                     Text(
                         text = if (searched) "「$query」的搜索结果 · $total 首" else "全部歌曲 · $total 首",
                         style = MaterialTheme.typography.bodySmall,
-                        color = AppMuted,
+                        color = AppPalette.muted,
                     )
                 }
             }

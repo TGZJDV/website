@@ -37,13 +37,11 @@ import coil.compose.AsyncImage
 import com.tgzjdv.music.data.ApiClient
 import com.tgzjdv.music.data.Song
 import com.tgzjdv.music.data.User
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface3
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.util.formatDuration
 import com.tgzjdv.music.ui.theme.LocalIsExpressive
 import androidx.compose.ui.unit.sp
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 歌曲封面（无封面时显示音符占位；size 为空则自适应宽度并保持 1:1） */
 @Composable
@@ -58,7 +56,7 @@ fun SongCover(
     Box(
         modifier = base
             .clip(RoundedCornerShape(corner))
-            .background(AppSurface3),
+            .background(AppPalette.surface3),
         contentAlignment = Alignment.Center,
     ) {
         if (url != null) {
@@ -72,7 +70,7 @@ fun SongCover(
             Icon(
                 imageVector = Icons.Filled.MusicNote,
                 contentDescription = null,
-                tint = AppMuted,
+                tint = AppPalette.muted,
                 modifier = Modifier.fillMaxSize(0.42f),
             )
         }
@@ -154,7 +152,7 @@ fun SongRow(
         if (index != null) {
             Text(
                 text = index.toString(),
-                color = if (isCurrent) AppPrimary else AppMuted,
+                color = if (isCurrent) AppPrimary else AppPalette.muted,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.width(22.dp),
             )
@@ -164,7 +162,7 @@ fun SongRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = song.title,
-                color = if (isCurrent) AppPrimary else AppText,
+                color = if (isCurrent) AppPrimary else AppPalette.text,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -173,7 +171,7 @@ fun SongRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = song.displayArtist,
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -187,13 +185,13 @@ fun SongRow(
         trailing?.invoke()
         Text(
             text = formatDuration(song.duration),
-            color = AppMuted,
+            color = AppPalette.muted,
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(start = 6.dp),
         )
         if (onMore != null) {
             IconButton(onClick = onMore) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = "更多", tint = AppMuted)
+                Icon(Icons.Rounded.MoreVert, contentDescription = "更多", tint = AppPalette.muted)
             }
         }
     }
@@ -224,7 +222,7 @@ fun LoadingBox(modifier: Modifier = Modifier) {
 @Composable
 fun EmptyState(text: String, modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-        Text(text = text, color = AppMuted, style = MaterialTheme.typography.bodyMedium)
+        Text(text = text, color = AppPalette.muted, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -254,7 +252,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     val expressive = LocalIsExpressive.current
     Text(
         text = text,
-        color = if (expressive) MaterialTheme.colorScheme.primary else AppText,
+        color = if (expressive) MaterialTheme.colorScheme.primary else AppPalette.text,
         style = if (expressive) {
             // Expressive：分组标题用更大字号 + 字距，接近 Material3 Expressive 的 section header
             MaterialTheme.typography.titleLarge.copy(

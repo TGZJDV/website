@@ -42,11 +42,9 @@ import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.SongRow
 import com.tgzjdv.music.ui.components.bouncyClickable
 import com.tgzjdv.music.ui.components.glassPanel
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 分类页：选择流派查看歌曲 */
 @Composable
@@ -96,7 +94,7 @@ fun GenreScreen(
                             modifier = Modifier
                                 .glassPanel(
                                     shape = RoundedCornerShape(percent = 50),
-                                    fallback = if (active) AppPrimary.copy(alpha = 0.18f) else AppSurface2,
+                                    fallback = if (active) AppPrimary.copy(alpha = 0.18f) else AppPalette.surface2,
                                     tint = if (active) AppPrimary.copy(alpha = 0.16f)
                                     else Color.Black.copy(alpha = 0.18f),
                                 )
@@ -107,10 +105,10 @@ fun GenreScreen(
                             Text(
                                 g.genre,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (active) AppPrimary else AppText,
+                                color = if (active) AppPrimary else AppPalette.text,
                             )
                             Spacer(Modifier.width(5.dp))
-                            Text(g.count.toString(), style = MaterialTheme.typography.labelSmall, color = AppMuted)
+                            Text(g.count.toString(), style = MaterialTheme.typography.labelSmall, color = AppPalette.muted)
                         }
                     }
                 }
@@ -129,13 +127,13 @@ fun GenreScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("$selected · ${songs.size} 首", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                        Text("$selected · ${songs.size} 首", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                         Button(
                             onClick = { PlayerManager.playQueue(songs) },
                             shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(containerColor = AppSurface2),
+                            colors = ButtonDefaults.buttonColors(containerColor = AppPalette.surface2),
                         ) {
-                            Text("播放全部", color = AppText, style = MaterialTheme.typography.labelMedium)
+                            Text("播放全部", color = AppPalette.text, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

@@ -45,14 +45,12 @@ import com.tgzjdv.music.ui.components.ErrorState
 import com.tgzjdv.music.ui.components.LoadingBox
 import com.tgzjdv.music.ui.components.TitleBadge
 import com.tgzjdv.music.ui.theme.AppAccent
-import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.components.glassPanel
 import com.tgzjdv.music.ui.theme.AppPrimary
-import com.tgzjdv.music.ui.theme.AppSurface2
-import com.tgzjdv.music.ui.theme.AppText
 import kotlinx.coroutines.launch
 import com.tgzjdv.music.ui.theme.appCardShape
+import com.tgzjdv.music.ui.theme.AppPalette
 
 /** 管理员面板：用户管理（封禁 / 头衔 / 用户名 / 删除 / 管理员） */
 @Composable
@@ -82,7 +80,7 @@ fun AdminScreen(onBack: () -> Unit, onLogin: () -> Unit) {
     if (me == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("请先登录", color = AppMuted)
+                Text("请先登录", color = AppPalette.muted)
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = onLogin, shape = RoundedCornerShape(50)) { Text("去登录") }
             }
@@ -92,7 +90,7 @@ fun AdminScreen(onBack: () -> Unit, onLogin: () -> Unit) {
 
     if (me?.isAdmin != 1) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("需要管理员权限", color = AppMuted)
+            Text("需要管理员权限", color = AppPalette.muted)
         }
         return
     }
@@ -104,9 +102,9 @@ fun AdminScreen(onBack: () -> Unit, onLogin: () -> Unit) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("管理员面板", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("用户管理 · 封禁 / 头衔 / 用户名 / 删除", color = AppMuted, style = MaterialTheme.typography.bodySmall)
+                Text("用户管理 · 封禁 / 头衔 / 用户名 / 删除", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
             }
-            TextButton(onClick = onBack) { Text("返回", color = AppMuted) }
+            TextButton(onClick = onBack) { Text("返回", color = AppPalette.muted) }
         }
 
         message?.let {
@@ -210,7 +208,7 @@ private fun AdminUserCard(
                 }
                 Text(
                     "${user.email} · ${user.songsCount} 首上传",
-                    color = AppMuted,
+                    color = AppPalette.muted,
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -289,7 +287,7 @@ private fun EditUserDialog(
                     Text("封禁（禁止登录）")
                 }
                 if (isSelf) {
-                    Text("不能修改自己的管理员身份或封禁自己", color = AppMuted, style = MaterialTheme.typography.labelSmall)
+                    Text("不能修改自己的管理员身份或封禁自己", color = AppPalette.muted, style = MaterialTheme.typography.labelSmall)
                 }
             }
         },
@@ -307,6 +305,6 @@ private fun EditUserDialog(
                 },
             ) { Text("保存") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = AppMuted) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = AppPalette.muted) } },
     )
 }
