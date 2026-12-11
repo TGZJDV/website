@@ -65,6 +65,7 @@ import com.tgzjdv.music.ui.theme.AppPrimary
 import com.tgzjdv.music.ui.theme.AppSurface3
 import com.tgzjdv.music.ui.theme.AppText
 import java.io.IOException
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 写进 NFC 标签的地址：装了 App 走 App Links / NDEF 直达播放，没装就落到网页版 */
 private const val SONG_URL_PREFIX = "https://music.tgzjdv.cn/song/"
@@ -201,7 +202,7 @@ fun NfcWriteScreen(songId: Int, onBack: () -> Unit) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .glassPanel(RoundedCornerShape(16.dp))
+                            .glassPanel(appCardShape(16.dp))
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -262,7 +263,7 @@ fun NfcWriteScreen(songId: Int, onBack: () -> Unit) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .glassPanel(RoundedCornerShape(14.dp))
+                            .glassPanel(appCardShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

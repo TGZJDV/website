@@ -57,6 +57,7 @@ import com.tgzjdv.music.ui.theme.AppSurface3
 import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.util.formatDurationMs
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.appCardShape
 
 private const val TAB_LOCAL = 0
 private const val TAB_ONLINE = 1
@@ -87,7 +88,7 @@ fun AdminTagToolCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(18.dp))
+            .glassPanel(appCardShape(18.dp))
             .padding(14.dp),
     ) {
         Text("🏷 服务端标签工具", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)

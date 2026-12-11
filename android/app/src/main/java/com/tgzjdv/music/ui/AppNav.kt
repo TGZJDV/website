@@ -38,6 +38,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.tgzjdv.music.ui.components.ExpressiveNavBar
 import com.tgzjdv.music.ui.components.LiquidGlassNavBar
 import com.tgzjdv.music.ui.components.MiniPlayer
 import com.tgzjdv.music.ui.components.appNavDests
@@ -168,13 +169,24 @@ fun AppRoot() {
     }
 
     Scaffold(
-        containerColor = AppSurface,
+        // M3 Expressive 模式下用 Expressive 调色板的背景色（略偏冷的深蓝黑），其余样式保持原色
+        containerColor = if (navStyle == NavStyle.M3_EXPRESSIVE) {
+            MaterialTheme.colorScheme.background
+        } else {
+            AppSurface
+        },
         bottomBar = {
             // 经典样式仍走 Scaffold 的 bottomBar（预留空间，行为与改动前一致）
             if (!hideBars && navStyle == NavStyle.CLASSIC) {
                 Column {
                     MiniPlayer(onOpen = { nav.navigate(Routes.PLAY) })
                     BottomNavBar(nav, route)
+                }
+            } else if (!hideBars && navStyle == NavStyle.M3_EXPRESSIVE) {
+                // M3 Expressive：官方 Expressive 主题下的悬浮药丸底栏（普通材质，无玻璃）
+                Column {
+                    MiniPlayer(onOpen = { nav.navigate(Routes.PLAY) })
+                    ExpressiveNavBar(nav, route)
                 }
             }
         },

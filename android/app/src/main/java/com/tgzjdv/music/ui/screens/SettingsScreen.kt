@@ -83,14 +83,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp),
         ) {
             Text(
-                "底部导航栏样式",
+                "主题样式",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = AppText,
                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
             Text(
-                "切换后立即生效，重启应用后保持选择。",
+                "切换后立即生效，重启应用后保持选择。M3 Expressive 使用官方 Material3 Expressive 主题（配色 / 圆角 / 动效 / 底栏一起变）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = AppMuted,
             )
@@ -227,10 +227,15 @@ private fun NavStyleOption(style: NavStyle, selected: Boolean, onClick: () -> Un
     }
 }
 
-/** 一张小示意图，直观看出两种样式的差别 */
+/** 一张小示意图，直观看出三种样式的差别 */
 @Composable
 private fun NavStylePreview(style: NavStyle) {
-    val shape = RoundedCornerShape(if (style == NavStyle.LIQUID_GLASS) 14.dp else 6.dp)
+    val shape = when (style) {
+        NavStyle.CLASSIC -> RoundedCornerShape(6.dp)
+        NavStyle.LIQUID_GLASS -> RoundedCornerShape(14.dp)
+        // Expressive：整条变胶囊
+        NavStyle.M3_EXPRESSIVE -> RoundedCornerShape(percent = 50)
+    }
     Box(
         modifier = Modifier
             .size(width = 64.dp, height = 44.dp)
@@ -266,6 +271,14 @@ private fun NavStylePreview(style: NavStyle) {
                                     Color.White.copy(alpha = 0.35f),
                                     shape,
                                 )
+                        NavStyle.M3_EXPRESSIVE ->
+                            Modifier
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF0EA5E9), Color(0xFF7C3AED)),
+                                    ),
+                                )
+                                .border(0.8.dp, Color.White.copy(alpha = 0.30f), shape)
                     },
                 )
                 .padding(vertical = 5.dp),

@@ -54,6 +54,7 @@ import com.tgzjdv.music.util.formatDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.tgzjdv.music.ui.theme.appCardShape
 
 private val GENRES = listOf("流行", "摇滚", "民谣", "电子", "嘻哈", "古典", "爵士", "国风", "纯音乐", "其他")
 
@@ -382,7 +383,7 @@ private fun PickerCard(label: String, value: String, picked: Boolean, onClick: (
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(12.dp))
+            .glassPanel(appCardShape(12.dp))
             .bouncyClickable(onClick = onClick)
             .padding(14.dp),
     ) {

@@ -81,6 +81,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 试听用的独立播放器持有者：不参与 Compose 状态，避免每次 state 变化都触发重组 */
 private class PreviewAudioHolder {
@@ -561,7 +562,7 @@ private fun PreviewLoadingCard() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(18.dp))
+            .glassPanel(appCardShape(18.dp))
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -588,7 +589,7 @@ private fun PreviewErrorCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(18.dp))
+            .glassPanel(appCardShape(18.dp))
             .padding(16.dp),
     ) {
         Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -639,7 +640,7 @@ private fun ImportPreviewPanel(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp)
-            .glassPanel(RoundedCornerShape(18.dp))
+            .glassPanel(appCardShape(18.dp))
             .padding(14.dp),
     ) {
         Row {

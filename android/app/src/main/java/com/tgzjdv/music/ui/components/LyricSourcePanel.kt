@@ -33,6 +33,7 @@ import com.tgzjdv.music.data.LyricCandidate
 import com.tgzjdv.music.ui.theme.AppMuted
 import com.tgzjdv.music.ui.theme.AppPrimary
 import com.tgzjdv.music.ui.theme.AppText
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 歌词来源的中文标签（与服务端 `source` 取值一一对应） */
 fun lyricSourceLabel(source: String): String = when (source) {
@@ -76,7 +77,7 @@ fun LyricSourcePanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(18.dp))
+            .glassPanel(appCardShape(18.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -250,7 +251,7 @@ fun LyricPreviewBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(16.dp))
+            .glassPanel(appCardShape(16.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

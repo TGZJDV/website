@@ -55,6 +55,7 @@ import com.tgzjdv.music.ui.theme.AppSurface3
 import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 我的歌单 */
 @Composable
@@ -138,14 +139,14 @@ fun PlaylistsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .glassPanel(RoundedCornerShape(12.dp))
+                            .glassPanel(appCardShape(12.dp))
                             .clickable { onOpenPlaylist(p.id) }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
                             modifier = Modifier
-                                .glassPanel(RoundedCornerShape(10.dp), fallback = AppSurface3)
+                                .glassPanel(appCardShape(10.dp), fallback = AppSurface3)
                                 .padding(12.dp),
                         ) {
                             Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = AppMuted)

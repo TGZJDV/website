@@ -59,6 +59,7 @@ import com.tgzjdv.music.ui.theme.AppText
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 预设时长（分钟），最后一段是「自定义」 */
 private val PRESET_MINUTES = listOf(15, 30, 45, 60, 90)
@@ -96,7 +97,7 @@ fun SleepTimerPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(22.dp))
+            .glassPanel(appCardShape(22.dp))
             .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -3,12 +3,14 @@ package com.tgzjdv.music.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,6 +36,7 @@ import com.tgzjdv.music.ui.theme.AppSurface2
 import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.GlassTuningStore
 import com.tgzjdv.music.ui.theme.LocalGlassBackdrop
+import com.tgzjdv.music.ui.theme.LocalIsExpressive
 
 /*
  * ⚠️ 关于这里为什么**不能**采样内容层（崩溃排查记录，别踩第二次）
@@ -67,7 +70,17 @@ fun Modifier.glassPanel(
 ): Modifier {
     val backdrop = LocalGlassBackdrop.current
     val clipped = this.clip(shape)
-    if (backdrop == null) return clipped.background(fallback)
+    if (backdrop == null) {
+        // M3 Expressive 模式：非玻璃，用官方 Expressive 的容器色 + 细描边，
+        // 让卡片在「Expressive」下自动变成 Material 3 的 surfaceContainer 观感。
+        return if (LocalIsExpressive.current) {
+            clipped
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+        } else {
+            clipped.background(fallback)
+        }
+    }
 
     // 「设置 → 玻璃通透度」：0 = 最实（满模糊+满压暗），1 = 最通透（几乎不模糊、不压暗）
     // ⚠️ 只调压暗层是不够的 —— 那样只是"糊得更透"，用户要的是"清楚"。所以模糊也要跟着削弱。

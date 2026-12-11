@@ -13,6 +13,13 @@ enum class NavStyle(val label: String, val desc: String) {
 
     /** 液态玻璃：参照蓝河工具箱 6.15 的样式 */
     LIQUID_GLASS("液态玻璃", "半透明玻璃质感，模糊背景 + 高光边缘 + 液态指示器"),
+
+    /**
+     * M3 Expressive（官方库）：整站配色 / 排版 / 圆角 / 动效换成 Material3 Expressive，
+     * 底栏为悬浮药丸样式。
+     * ⚠️ 只影响视觉，不动任何播放/数据逻辑；切回「液态玻璃」即恢复原样。
+     */
+    M3_EXPRESSIVE("M3 Expressive", "官方 Material3 Expressive：更鲜艳的配色 + 大圆角 + 弹性动效"),
     ;
 
     companion object {

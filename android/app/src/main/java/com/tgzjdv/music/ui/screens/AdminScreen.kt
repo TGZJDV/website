@@ -52,6 +52,7 @@ import com.tgzjdv.music.ui.theme.AppPrimary
 import com.tgzjdv.music.ui.theme.AppSurface2
 import com.tgzjdv.music.ui.theme.AppText
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 管理员面板：用户管理（封禁 / 头衔 / 用户名 / 删除 / 管理员） */
 @Composable
@@ -178,7 +179,7 @@ private fun AdminUserCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(12.dp))
+            .glassPanel(appCardShape(12.dp))
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

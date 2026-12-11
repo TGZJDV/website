@@ -57,6 +57,7 @@ import com.tgzjdv.music.ui.theme.AppSurface2
 import com.tgzjdv.music.ui.theme.AppSurface3
 import com.tgzjdv.music.ui.theme.AppText
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /**
  * 「自定义背景」设置区。
@@ -153,7 +154,7 @@ fun BackgroundSettingSection() {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .glassPanel(RoundedCornerShape(16.dp))
+                .glassPanel(appCardShape(16.dp))
                 .padding(14.dp),
         ) {
             Text(
@@ -316,7 +317,7 @@ private fun BgOptionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(16.dp))
+            .glassPanel(appCardShape(16.dp))
             .bouncyClickable(onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -50,6 +50,7 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
+import com.tgzjdv.music.ui.theme.LocalIsExpressive
 
 /** 底部迷你播放条（点击进入全屏播放页） */
 @Composable
@@ -193,6 +194,18 @@ fun MiniPlayer(
                         cornerRadius = CornerRadius(radiusPx),
                     )
                 },
+        ) {
+            content()
+        }
+    } else if (LocalIsExpressive.current) {
+        // M3 Expressive：悬浮胶囊迷你播放条（官方 surfaceContainer 色 + 大圆角）
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.large,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
             content()
         }

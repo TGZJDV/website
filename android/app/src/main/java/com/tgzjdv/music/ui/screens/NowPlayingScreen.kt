@@ -98,6 +98,7 @@ import com.tgzjdv.music.util.formatDurationMs
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -532,7 +533,7 @@ fun NowPlayingScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .glassPanel(RoundedCornerShape(20.dp))
+                .glassPanel(appCardShape(20.dp))
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         ) {
             Slider(
@@ -565,7 +566,7 @@ fun NowPlayingScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 10.dp)
-                .glassPanel(RoundedCornerShape(26.dp)),
+                .glassPanel(appCardShape(26.dp)),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {

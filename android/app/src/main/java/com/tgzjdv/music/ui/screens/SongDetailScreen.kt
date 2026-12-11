@@ -68,6 +68,7 @@ import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.util.formatDuration
 import com.tgzjdv.music.util.formatRelative
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 歌曲详情：播放 / 收藏 / 加入歌单 / 删除 / 评论 */
 @Composable
@@ -235,7 +236,7 @@ fun SongDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .glassPanel(RoundedCornerShape(18.dp))
+                            .glassPanel(appCardShape(18.dp))
                             .clickable { onNfcWrite(songId) }
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,

@@ -58,6 +58,7 @@ import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.util.formatDuration
 import com.tgzjdv.music.util.formatRelative
+import com.tgzjdv.music.ui.theme.LocalIsExpressive
 
 /** 发现页：横幅 + 分类入口 + 最新上传 */
 @Composable
@@ -217,7 +218,10 @@ fun HomeScreen(
 fun SongGridCard(song: Song, onPlay: () -> Unit, onDetail: () -> Unit) {
     Column(
         modifier = Modifier
-            .glassPanel(RoundedCornerShape(12.dp))
+            // M3 Expressive 下用官方大圆角（shapes.large = 28dp），其余样式保持 12dp
+            .glassPanel(
+                if (LocalIsExpressive.current) MaterialTheme.shapes.large else RoundedCornerShape(12.dp),
+            )
             // ⚠️ 整卡点击 = 打开详情，**不能**绑播放。
             // 之前整卡绑的是 onPlay，导致手指在卡片上划动列表时一松手就开始播放（误触）。
             .bouncyClickable(onClick = onDetail)

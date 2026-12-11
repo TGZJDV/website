@@ -76,6 +76,7 @@ import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.ui.theme.LocalBottomBarInset
 import com.tgzjdv.music.ui.theme.NavStyleStore
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 个人中心：资料 + 管理入口 + 我的上传 / 我的收藏 */
 @Composable
@@ -266,7 +267,7 @@ fun MeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .glassPanel(RoundedCornerShape(14.dp))
+                        .glassPanel(appCardShape(14.dp))
                         .bouncyClickable { onImportSong() }
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -292,7 +293,7 @@ fun MeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .glassPanel(RoundedCornerShape(14.dp))
+                    .glassPanel(appCardShape(14.dp))
                     .bouncyClickable { onEqualizer() }
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -317,7 +318,7 @@ fun MeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .glassPanel(RoundedCornerShape(14.dp))
+                    .glassPanel(appCardShape(14.dp))
                     .bouncyClickable { onSettings() }
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -352,7 +353,7 @@ fun MeScreen(
                             Row(
                                 modifier = Modifier
                                     .padding(end = 10.dp)
-                                    .glassPanel(RoundedCornerShape(12.dp))
+                                    .glassPanel(appCardShape(12.dp))
                                     .bouncyClickable { onOpenPlaylist(p.id) }
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,

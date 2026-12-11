@@ -61,6 +61,7 @@ import com.tgzjdv.music.ui.theme.AppPrimary
 import com.tgzjdv.music.ui.theme.AppSurface3
 import com.tgzjdv.music.ui.theme.AppText
 import kotlinx.coroutines.launch
+import com.tgzjdv.music.ui.theme.appCardShape
 
 /** 登录页 */
 @Composable
@@ -355,7 +356,7 @@ private fun AuthScaffold(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .glassPanel(RoundedCornerShape(24.dp))
+                .glassPanel(appCardShape(24.dp))
                 .padding(20.dp),
             content = content,
         )

@@ -42,6 +42,8 @@ import com.tgzjdv.music.ui.theme.AppPrimary
 import com.tgzjdv.music.ui.theme.AppSurface3
 import com.tgzjdv.music.ui.theme.AppText
 import com.tgzjdv.music.util.formatDuration
+import com.tgzjdv.music.ui.theme.LocalIsExpressive
+import androidx.compose.ui.unit.sp
 
 /** 歌曲封面（无封面时显示音符占位；size 为空则自适应宽度并保持 1:1） */
 @Composable
@@ -197,11 +199,24 @@ fun SongRow(
     }
 }
 
-/** 加载中 */
+/**
+ * 加载中。
+ *
+ * - 经典 / 液态玻璃：原来的 [CircularProgressIndicator]
+ * - M3 Expressive：官方 [androidx.compose.material3.LoadingIndicator]（形状 morph 动画）
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LoadingBox(modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = AppPrimary, strokeWidth = 2.dp)
+        if (LocalIsExpressive.current) {
+            androidx.compose.material3.LoadingIndicator(
+                color = AppPrimary,
+                modifier = Modifier.size(36.dp),
+            )
+        } else {
+            CircularProgressIndicator(color = AppPrimary, strokeWidth = 2.dp)
+        }
     }
 }
 
@@ -236,11 +251,19 @@ fun ErrorState(message: String, onRetry: (() -> Unit)? = null, modifier: Modifie
 /** 区块标题 */
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    val expressive = LocalIsExpressive.current
     Text(
         text = text,
-        color = AppText,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
+        color = if (expressive) MaterialTheme.colorScheme.primary else AppText,
+        style = if (expressive) {
+            // Expressive：分组标题用更大字号 + 字距，接近 Material3 Expressive 的 section header
+            MaterialTheme.typography.titleLarge.copy(
+                letterSpacing = 0.4.sp,
+            )
+        } else {
+            MaterialTheme.typography.titleMedium
+        },
+        fontWeight = FontWeight.Bold,
         modifier = modifier,
     )
 }

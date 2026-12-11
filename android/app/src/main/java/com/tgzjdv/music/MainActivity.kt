@@ -15,6 +15,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.tgzjdv.music.data.DeepLinkBus
@@ -22,6 +24,7 @@ import com.tgzjdv.music.playback.PlayerManager
 import com.tgzjdv.music.session.AppSession
 import com.tgzjdv.music.ui.AppRoot
 import com.tgzjdv.music.ui.theme.FamousMusicTheme
+import com.tgzjdv.music.ui.theme.NavStyleStore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,7 +35,9 @@ class MainActivity : ComponentActivity() {
         // 冷启动入口：NFC 标签 / App Links / 自定义 scheme 都会走到这里
         handleDeepLink(intent)
         setContent {
-            FamousMusicTheme {
+            // 外观风格：经典 / 液态玻璃 / M3 Expressive（设置页可切，NavStyleStore 持久化）
+            val navStyle by NavStyleStore.style.collectAsState()
+            FamousMusicTheme(style = navStyle) {
                 LaunchedEffect(Unit) { AppSession.refresh() }
                 NotificationPermission()
                 AppRoot()
