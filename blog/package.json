@@ -1,0 +1,14 @@
+{
+  "name": "tgzjdv-blog",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "TGZJDV 的个人博客（tgzjdv.cn）—— 纯静态，Markdown 写文章",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch"
+  },
+  "dependencies": {
+    "marked": "^15.0.0"
+  }
+}
