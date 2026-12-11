@@ -50,6 +50,7 @@ function ReleaseCard({ release }: { release: ClientRelease }) {
   };
 
   const isAndroid = release.id === 'android';
+  const isWindows = release.id === 'windows';
 
   return (
     <div className="card flex flex-col">
@@ -102,7 +103,7 @@ function ReleaseCard({ release }: { release: ClientRelease }) {
             )}
             <div>
               <dt className="text-xs text-muted">签名</dt>
-              <dd>已使用 release 证书签名</dd>
+              <dd>{isWindows ? '未签名（首次运行需点「仍要运行」）' : '已使用 release 证书签名'}</dd>
             </div>
           </dl>
 
@@ -131,6 +132,37 @@ function ReleaseCard({ release }: { release: ClientRelease }) {
               <span className="text-text"> 设置 → 安全 → 安装未知应用 </span>
               中允许你的浏览器安装。本包已用正式证书签名，非调试版本。
             </p>
+          )}
+
+          {isWindows && (
+            <details className="mt-3 rounded-lg border border-surface3 px-3 py-2 text-xs">
+              <summary className="cursor-pointer text-muted select-none">
+                ⚠️ 下载或运行时被 SmartScreen 拦住了？点这里看怎么办
+              </summary>
+              <div className="mt-2 space-y-2 leading-relaxed text-muted">
+                <p>
+                  <span className="text-text">这是正常的。</span>
+                  本安装包没有购买代码签名证书，Windows 会把它当成「未知发布者」并提示风险 ——
+                  不是查出了病毒，只是「没人下载过这个文件」。代码本身可用，SHA-256
+                  可在上面「校验信息」里核对。
+                </p>
+                <p className="text-text">下载阶段被拦（Edge 只显示「删除 / 取消」）：</p>
+                <ol className="ml-4 list-decimal space-y-1">
+                  <li>按 <kbd>Ctrl</kbd> + <kbd>J</kbd> 打开下载列表</li>
+                  <li>找到安装包，点右侧 <span className="text-text">⋯ → 保留</span></li>
+                  <li>再次弹窗时点 <span className="text-text">显示更多 → 仍然保留</span></li>
+                </ol>
+                <p className="text-text">Chrome 的话：下载栏右侧 <span className="text-text">⋮ → 保留</span>。</p>
+                <p className="text-text">安装/启动阶段弹「Windows 已保护你的电脑」：</p>
+                <ol className="ml-4 list-decimal space-y-1">
+                  <li>点「更多信息」</li>
+                  <li>点「仍要运行」</li>
+                </ol>
+                <p>
+                  装好一次之后，后续从开始菜单启动**不会再提示**（只有首次下载/运行会被拦）。
+                </p>
+              </div>
+            </details>
           )}
 
           {/* 安装包由 Pages 同源托管（/downloads/），直接跳转即可 */}
