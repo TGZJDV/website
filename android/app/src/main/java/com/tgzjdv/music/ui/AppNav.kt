@@ -452,6 +452,18 @@ private fun BottomNavBar(nav: NavHostController, currentRoute: String?) {
 private fun AppBackground(bgState: BackgroundStore.State, cheap: Boolean = false) {
     val ctx = LocalContext.current
 
+    // M3 Expressive：不画用户自定义背景（也不压暗），直接铺主题背景色。
+    // 原因：NavHost 内容带状态栏 inset，缝隙里露出的正是这层全局背景 —— 之前是
+    // 自定义背景图 + 白雾，于是状态栏那条和纯色的 Expressive 页面拼成一道突兀的色带。
+    if (LocalIsExpressive.current) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        )
+        return
+    }
+
     // 采样层用小尺寸解码；内容层用原始尺寸
     fun req(model: Any) = if (cheap) {
         ImageRequest.Builder(ctx).data(model).size(320, 720).build()

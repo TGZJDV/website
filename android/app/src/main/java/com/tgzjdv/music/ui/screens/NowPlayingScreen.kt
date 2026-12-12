@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -97,6 +98,19 @@ import com.tgzjdv.music.ui.theme.appCardShape
 import com.tgzjdv.music.ui.theme.AppPalette
 import com.tgzjdv.music.ui.theme.LocalIsExpressive
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.AnnotatedString
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -702,29 +716,7 @@ private fun LyricLineItem(
 ) {
     val verticalPadding = if (active) 6.dp else 3.dp
     if (active && line.words.isNotEmpty() && line.text.isNotEmpty()) {
-        val sung = LrcParser.sungCharCount(line, positionMs)
-        val annotated = remember(line.text, sung) {
-            buildAnnotatedString {
-                if (sung > 0) {
-                    withStyle(SpanStyle(color = AppPrimary, fontWeight = FontWeight.Bold)) {
-                        append(line.text.take(sung))
-                    }
-                }
-                if (sung < line.text.length) append(line.text.drop(sung))
-            }
-        }
-        Text(
-            text = annotated,
-            color = AppPalette.text,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = verticalPadding, horizontal = 8.dp),
-        )
+        KaraokeWordLine(line = line, positionMs = positionMs, verticalPadding = verticalPadding)
     } else {
         Text(
             text = line.text.ifBlank { "♪" },
@@ -740,4 +732,121 @@ private fun LyricLineItem(
         )
     }
 }
+
+/**
+ * 逐字卡拉OK行（仅当前行使用）。
+ *
+ * 视觉效果：
+ * 1. **当前正在唱的词平滑放大**（1.0 → 1.12，弹簧动画，换词时回弹）；
+ * 2. 主色填充**在词内按时间比例从左到右推进**（不是整个词瞬间变色）；
+ * 3. 已唱完的词保持主色加粗，未唱的词保持正文色。
+ *
+ * 实现：用 [rememberTextMeasurer] 排版一次整行，再逐词 `clipRect` + `drawText` 画同一份
+ * layout —— 词的左右边界直接取自官方排版结果，不用自己估算字宽。
+ */
+@Composable
+private fun KaraokeWordLine(
+    line: LrcLine,
+    positionMs: Long,
+    verticalPadding: Dp,
+) {
+    val plain = remember(line.words) { line.words.joinToString("") { it.text } }
+    val style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    val measurer = rememberTextMeasurer()
+    val layout = remember(plain, style) {
+        measurer.measure(
+            text = AnnotatedString(plain),
+            style = style,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+
+    val baseColor = AppPalette.text
+    val sungColor = MaterialTheme.colorScheme.primary
+
+    // (起始字符, 结束字符, 起始毫秒, 结束毫秒)
+    val wordRanges = remember(line.words) {
+        var offset = 0
+        line.words.mapIndexed { index, w ->
+            val startChar = offset
+            offset += w.text.length
+            val endMs = if (index + 1 < line.words.size) line.words[index + 1].timeMs else Long.MAX_VALUE
+            WordRange(startChar, offset, w.timeMs, endMs)
+        }
+    }
+
+    var activeIndex = -1
+    var wordProgress = 0f
+    wordRanges.forEachIndexed { i, r ->
+        if (positionMs >= r.startMs) {
+            activeIndex = i
+            wordProgress = if (r.endMs == Long.MAX_VALUE || r.endMs <= r.startMs) {
+                1f
+            } else {
+                ((positionMs - r.startMs).toFloat() / (r.endMs - r.startMs).toFloat()).coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    // 当前词平滑放大；唱完该词后回落
+    val activeScale by animateFloatAsState(
+        targetValue = if (activeIndex >= 0 && wordProgress < 1f) 1.12f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+        label = "karaoke-word-scale",
+    )
+
+    val heightDp = with(LocalDensity.current) { layout.size.height.toDp() }
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp + verticalPadding * 2)
+            .padding(vertical = verticalPadding, horizontal = 8.dp),
+    ) {
+        val dx = ((size.width - layout.size.width) / 2f).coerceAtLeast(0f)
+        translate(dx, 0f) {
+            wordRanges.forEachIndexed { index, r ->
+                val len = layout.layoutInput.text.length
+                if (r.startChar >= len) return@forEachIndexed
+                val firstBox = layout.getBoundingBox(r.startChar)
+                val lastBox = layout.getBoundingBox((r.endChar - 1).coerceAtMost(len - 1))
+                val left = firstBox.left
+                val right = lastBox.right
+                val top = minOf(firstBox.top, lastBox.top)
+                val bottom = maxOf(firstBox.bottom, lastBox.bottom)
+                if (right <= left) return@forEachIndexed
+                val cx = (left + right) / 2f
+                val cy = (top + bottom) / 2f
+                val targetScale = if (index == activeIndex) activeScale else 1f
+                withTransform({
+                    translate(cx, cy)
+                    scale(targetScale, targetScale, pivot = Offset.Zero)
+                    translate(-cx, -cy)
+                }) {
+                    clipRect(left, top, right, bottom) {
+                        drawText(layout, color = baseColor)
+                    }
+                    val fillRight = when {
+                        index < activeIndex -> right
+                        index == activeIndex -> left + (right - left) * wordProgress
+                        else -> left
+                    }
+                    if (fillRight > left) {
+                        clipRect(left, top, fillRight, bottom) {
+                            drawText(layout, color = sungColor)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 卡拉OK 用：一个词的字符区间与时间区间 */
+private data class WordRange(
+    val startChar: Int,
+    val endChar: Int,
+    val startMs: Long,
+    val endMs: Long,
+)
 
