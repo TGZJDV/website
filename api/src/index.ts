@@ -78,7 +78,7 @@ const RATE_RULES: Array<{
   { name: 'sendcode', method: 'POST', test: (p) => p === '/api/auth/send-code', limit: 5, windowSec: 600 },
   { name: 'register', method: 'POST', test: (p) => p === '/api/auth/register', limit: 5, windowSec: 3600 },
   { name: 'comment', test: (p) => p.startsWith('/api/comments'), limit: 60, windowSec: 60 },
-  { name: 'upload', test: (p) => p.startsWith('/api/songs/presign') || p.startsWith('/api/songs/complete') || p === '/api/songs', limit: 20, windowSec: 3600 },
+  { name: 'upload', method: 'POST', test: (p) => p.startsWith('/api/songs/presign') || p.startsWith('/api/songs/complete') || p === '/api/songs', limit: 60, windowSec: 3600 },
   { name: 'admin-import', test: (p) => p.startsWith('/api/admin/import'), limit: 30, windowSec: 600 },
   { name: 'admin', test: (p) => p.startsWith('/api/admin'), limit: 600, windowSec: 60 },
   { name: 'api', test: () => true, limit: 2000, windowSec: 60 },
