@@ -120,6 +120,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.derivedStateOf
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -295,7 +296,37 @@ fun NowPlayingScreen(
     // 预览态优先显示候选歌词；否则显示服务器当前歌词
     val displayLines = lyricPreview?.lines ?: lyrics
     val displayTimed = lyricPreview?.timed ?: (lyrics.isNotEmpty() && LrcParser.isTimed(lyrics))
-    val lineIndex = if (displayTimed) LrcParser.currentIndex(displayLines, state.positionMs) else -1
+
+    // ⚠️ 播放位置是 500ms 轮询（PlayerManager），直接用它会「滞后半秒」——
+    // 表现就是：下一行第一个字已经开始唱了，界面还停在上一句，然后突然跳。
+    // 这里做帧级插值，并用 derivedStateOf 只把「行索引」暴露给重组：
+    // 位置每帧在变，但行索引只在真正换行的那一刻才变 → 不会每帧重组列表。
+    var smoothPositionMs by remember { mutableLongStateOf(state.positionMs) }
+    var anchorPos by remember { mutableLongStateOf(state.positionMs) }
+    var anchorFrame by remember { mutableLongStateOf(0L) }
+    val smoothPlaying = state.isPlaying
+    LaunchedEffect(state.positionMs) {
+        anchorPos = state.positionMs
+        anchorFrame = 0L
+        smoothPositionMs = state.positionMs
+    }
+    LaunchedEffect(smoothPlaying) {
+        if (!smoothPlaying) {
+            smoothPositionMs = anchorPos
+            return@LaunchedEffect
+        }
+        while (true) {
+            withFrameNanos { now ->
+                if (anchorFrame == 0L) anchorFrame = now
+                smoothPositionMs = anchorPos + ((now - anchorFrame) / 1_000_000L).coerceIn(0L, 700L)
+            }
+        }
+    }
+    val lineIndex by remember(displayLines, displayTimed) {
+        derivedStateOf {
+            if (!displayTimed) -1 else LrcParser.currentIndex(displayLines, smoothPositionMs)
+        }
+    }
 
     // 手动滚动歌词后暂停自动跟随，4 秒无操作再恢复（用 DragInteraction 区分「用户拖动」和程序滚动）
     var followPaused by remember { mutableStateOf(false) }
@@ -465,13 +496,17 @@ fun NowPlayingScreen(
             Text(
                 song.title,
                 style = if (LocalIsExpressive.current) {
-                    MaterialTheme.typography.headlineSmall
+                    // Expressive 用 titleLarge（22sp）：headlineSmall 26sp 遇到长标题
+                    // （如 "Billie Jean(SHINOHARA REMIX)"）会撑满整行、贴边，很难看
+                    MaterialTheme.typography.titleLarge
                 } else {
                     MaterialTheme.typography.titleMedium
                 },
                 fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(2.dp))
             Text(song.displayArtist, color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
@@ -499,7 +534,7 @@ fun NowPlayingScreen(
                         LyricLineItem(
                             line = displayLines[i],
                             active = i == lineIndex,
-                            positionMs = state.positionMs,
+                            positionProvider = { smoothPositionMs },
                         )
                     }
                     // 预览截断提示（歌词可能上千行，只渲染前 500 行）
@@ -739,11 +774,11 @@ fun NowPlayingScreen(
 private fun LyricLineItem(
     line: LrcLine,
     active: Boolean,
-    positionMs: Long,
+    positionProvider: () -> Long,
 ) {
     val verticalPadding = if (active) 4.dp else 3.dp
     if (active && line.words.isNotEmpty() && line.text.isNotEmpty()) {
-        KaraokeWordLine(line = line, positionMs = positionMs, verticalPadding = verticalPadding)
+        KaraokeWordLine(line = line, positionProvider = positionProvider, verticalPadding = verticalPadding)
     } else {
         Text(
             text = line.text.ifBlank { "♪" },
@@ -774,21 +809,20 @@ private fun LyricLineItem(
 @Composable
 private fun KaraokeWordLine(
     line: LrcLine,
-    positionMs: Long,
+    /** 播放位置**提供者**：必须在 draw 阶段调用，避免每帧读 state 触发整页重组 */
+    positionProvider: () -> Long,
     verticalPadding: Dp,
 ) {
     val plain = remember(line.words) { line.words.joinToString("") { it.text } }
-    val style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+    val style = MaterialTheme.typography.titleMedium.copy(
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
+    )
     val measurer = rememberTextMeasurer()
-    // ⚠️ 必须给 measure 传最大宽度：不传时它会按「单行自然宽度」排版，
-    // 长句就超出屏幕（用户截图里那行英文被切在右边）。这里按屏宽减去页面 + 本行水平边距估算。
+    // 必须给 measure 传最大宽度，否则长句按「单行自然宽度」排版会超出屏幕
     val density = LocalDensity.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val maxTextWidthPx = with(density) { (screenWidthDp.dp - 56.dp).roundToPx() }.coerceAtLeast(64)
-    // 当前逐字行排 **2 行**（超长按 Clip 截断，不用省略号）：
-    // ① 词内扫光/缩放依赖逐词的水平包围盒，折行时同一个词会被拆到两行，几何会错乱；
-    // ② 2 行的当前行整体变高、向上顶到「切换歌词」图标，观感很乱。
-    // 超长时按省略号收尾（非当前行仍然是两行换行）。
     val layout = remember(plain, style, maxTextWidthPx) {
         measurer.measure(
             text = AnnotatedString(plain),
@@ -814,74 +848,6 @@ private fun KaraokeWordLine(
         }
     }
 
-    // ⚠️ 播放进度每 500ms 才更新一次（PlayerManager 的轮询间隔），直接用它算词内进度会
-    // 「每半秒突然推进一下」。这里做帧级插值：每次收到新 positionMs 就重置锚点，
-    // 帧间按真实经过时间推进（上限 +700ms，避免卡顿后冲过头）。
-    val isPlaying = PlayerManager.state.collectAsState().value.isPlaying
-    var anchorPos by remember { mutableLongStateOf(positionMs) }
-    var anchorFrame by remember { mutableLongStateOf(0L) }
-    var smoothPos by remember { mutableLongStateOf(positionMs) }
-    LaunchedEffect(positionMs) {
-        anchorPos = positionMs
-        anchorFrame = 0L
-    }
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) {
-            smoothPos = anchorPos
-            return@LaunchedEffect
-        }
-        while (true) {
-            withFrameNanos { now ->
-                if (anchorFrame == 0L) anchorFrame = now
-                smoothPos = if (isPlaying) {
-                    anchorPos + ((now - anchorFrame) / 1_000_000L).coerceIn(0L, 700L)
-                } else {
-                    anchorPos
-                }
-            }
-        }
-    }
-
-    var activeIndex = -1
-    var wordProgress = 0f
-    wordRanges.forEachIndexed { i, r ->
-        if (smoothPos >= r.startMs) {
-            activeIndex = i
-            wordProgress = if (r.endMs == Long.MAX_VALUE || r.endMs <= r.startMs) {
-                1f
-            } else {
-                ((smoothPos - r.startMs).toFloat() / (r.endMs - r.startMs).toFloat()).coerceIn(0f, 1f)
-            }
-        }
-    }
-
-    // 只保留 **两个** 动画：当前词弹上去、上一个词回落。
-    // ⚠️ 之前是「每个词各建一个 animateFloatAsState，并在 composition 里读值」：
-    //    ① 换句时一次新建 N 个动画；② 每帧读 animated value → 整行重组。
-    //    这是「换句歌词卡一下」的主因。现在在 Canvas 的 draw 里读 Animatable.value，
-    //    只触发重绘、不触发重组。
-    val inScale = remember { Animatable(1f) }
-    val outScale = remember { Animatable(1f) }
-    var prevActiveIndex by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(activeIndex) {
-        val prev = prevActiveIndex
-        prevActiveIndex = activeIndex
-        if (prev >= 0 && prev != activeIndex) {
-            outScale.snapTo(1.12f)
-            outScale.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
-        }
-        if (activeIndex >= 0) {
-            inScale.snapTo(1f)
-            inScale.animateTo(
-                targetValue = 1.12f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            )
-        }
-    }
-
     val heightDp = with(LocalDensity.current) { layout.size.height.toDp() }
     Canvas(
         modifier = Modifier
@@ -889,32 +855,44 @@ private fun KaraokeWordLine(
             .height(heightDp + verticalPadding * 2)
             .padding(vertical = verticalPadding, horizontal = 8.dp),
     ) {
+        // ⚠️ 位置在这里读（draw 阶段）：状态变化只触发重绘，不触发重组
+        val pos = positionProvider()
         val textLen = layout.layoutInput.text.length
-        // 居中排版后每行自身居中；这里再整体居中一次
-        val dx = ((size.width - layout.size.width) / 2f).coerceAtLeast(0f)
-        fun wordFraction(index: Int): Float = when {
-            index < activeIndex -> 1f
-            index == activeIndex -> wordProgress
-            else -> 0f
+
+        var activeIndex = -1
+        wordRanges.forEachIndexed { index, r ->
+            if (pos >= r.startMs) activeIndex = index
         }
+
+        val dx = ((size.width - layout.size.width) / 2f).coerceAtLeast(0f)
         translate(dx, 0f) {
             wordRanges.forEachIndexed { index, r ->
                 if (r.startChar >= textLen) return@forEachIndexed
                 val endChar = r.endChar.coerceAtMost(textLen)
                 if (endChar <= r.startChar) return@forEachIndexed
                 val wordLen = (endChar - r.startChar).toFloat()
-                val fraction = wordFraction(index)
+
+                // 词内进度 0..1
+                val fraction = when {
+                    index < activeIndex -> 1f
+                    index > activeIndex -> 0f
+                    else -> if (r.endMs == Long.MAX_VALUE || r.endMs <= r.startMs) {
+                        1f
+                    } else {
+                        ((pos - r.startMs).toFloat() / (r.endMs - r.startMs).toFloat()).coerceIn(0f, 1f)
+                    }
+                }
 
                 val firstBox = layout.getBoundingBox(r.startChar)
                 val lastBox = layout.getBoundingBox(endChar - 1)
-                // 同一个词被折行拆到两行时，缩放会把两行字符一起放大 → 位置错乱，所以折行不缩放
                 val sameLine = kotlin.math.abs(firstBox.top - lastBox.top) < 1f
-                val targetScale = when {
-                    !sameLine -> 1f
-                    index == activeIndex -> inScale.value
-                    index == prevActiveIndex -> outScale.value
-                    else -> 1f
-                }
+
+                // 解析式 q 弹：进入当前词时用 easeOutBack 弹出（带回弹），离开时 easeOutCubic 回落。
+                // 全部在 draw 里算 → 每帧都会变，天然平滑，且不需要 Animatable / 重组。
+                val into = ((pos - r.startMs) / 130f).coerceIn(0f, 1f)
+                val leave = if (r.endMs == Long.MAX_VALUE) 0f else ((pos - r.endMs) / 170f).coerceIn(0f, 1f)
+                val pop = easeOutBack(into) * (1f - easeOutCubic(leave))
+                val targetScale = if (sameLine) 1f + 0.12f * pop else 1f
 
                 val left = firstBox.left
                 val right = lastBox.right
@@ -933,7 +911,7 @@ private fun KaraokeWordLine(
                     clipRect(left, top, right, bottom) {
                         drawText(layout, color = baseColor)
                     }
-                    // 主色**逐字**推进：折行时每个字只在自己的行内被裁剪，不会跨行错位
+                    // 主色逐字推进：折行时每个字只在自己那一行内裁剪，不会跨行错位
                     val sungChars = fraction * wordLen
                     for (ci in r.startChar until endChar) {
                         val local = (sungChars - (ci - r.startChar)).coerceIn(0f, 1f)
@@ -950,6 +928,23 @@ private fun KaraokeWordLine(
     }
 }
 
+/** easeOutBack：先冲过头再回弹（q 弹的关键） */
+private fun easeOutBack(t: Float): Float {
+    if (t <= 0f) return 0f
+    if (t >= 1f) return 1f
+    val c1 = 1.70158f
+    val c3 = c1 + 1f
+    val p = t - 1f
+    return 1f + c3 * p * p * p + c1 * p * p
+}
+
+/** easeOutCubic：平滑回落 */
+private fun easeOutCubic(t: Float): Float {
+    if (t <= 0f) return 0f
+    if (t >= 1f) return 1f
+    val p = 1f - t
+    return 1f - p * p * p
+}
 /** 卡拉OK 用：一个词的字符区间与时间区间 */
 private data class WordRange(
     val startChar: Int,
