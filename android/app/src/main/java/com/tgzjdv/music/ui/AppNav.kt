@@ -202,13 +202,8 @@ fun AppRoot() {
                     MiniPlayer(onOpen = { nav.navigate(Routes.PLAY) })
                     BottomNavBar(nav, route)
                 }
-            } else if (!hideBars && !immersiveFullscreen && navStyle == NavStyle.M3_EXPRESSIVE) {
-                // M3 Expressive：官方 Expressive 主题下的悬浮药丸底栏（普通材质，无玻璃）
-                Column {
-                    MiniPlayer(onOpen = { nav.navigate(Routes.PLAY) })
-                    ExpressiveNavBar(nav, route)
-                }
             }
+
         },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize()) {
@@ -225,7 +220,7 @@ fun AppRoot() {
 
             // 内容层：整屏，并作为底栏/迷你播放条的玻璃采样源
             CompositionLocalProvider(
-                LocalBottomBarInset provides if (glassBars) 152.dp else 0.dp,
+                LocalBottomBarInset provides if (glassBars || navStyle == NavStyle.M3_EXPRESSIVE) 152.dp else 0.dp,
                 // 页面内部的卡片/面板采「背景层」（安全）；底栏等浮层用另一份（见下）
                 LocalGlassBackdrop provides if (glassMode) bgBackdrop else null,
             ) {
@@ -413,6 +408,13 @@ fun AppRoot() {
                 }
             }
 
+            // M3 Expressive：底栏改成浮层（不再占 Scaffold 槽位）→ 内容会滚到卡片下面
+            if (!hideBars && !immersiveFullscreen && navStyle == NavStyle.M3_EXPRESSIVE) {
+                Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    MiniPlayer(onOpen = { nav.navigate(Routes.PLAY) })
+                    ExpressiveNavBar(nav, route)
+                }
+            }
             // 玻璃样式：迷你播放条 + 底栏浮在内容之上（内容从它们背后滚过）
             if (glassBars) {
                 Column(
