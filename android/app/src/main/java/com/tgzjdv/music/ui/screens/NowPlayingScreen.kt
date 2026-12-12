@@ -113,6 +113,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Constraints
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -755,12 +758,19 @@ private fun KaraokeWordLine(
     val plain = remember(line.words) { line.words.joinToString("") { it.text } }
     val style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
-    val layout = remember(plain, style) {
+    // ⚠️ 必须给 measure 传最大宽度：不传时它会按「单行自然宽度」排版，
+    // 长句就超出屏幕（用户截图里那行英文被切在右边）。这里按屏宽减去页面 + 本行水平边距估算。
+    val density = LocalDensity.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val maxTextWidthPx = with(density) { (screenWidthDp.dp - 56.dp).roundToPx() }.coerceAtLeast(64)
+    val layout = remember(plain, style, maxTextWidthPx) {
         measurer.measure(
             text = AnnotatedString(plain),
             style = style,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            softWrap = true,
+            constraints = Constraints(maxWidth = maxTextWidthPx),
         )
     }
 
@@ -819,12 +829,21 @@ private fun KaraokeWordLine(
         }
     }
 
-    // 当前词平滑放大；唱完该词后回落
-    val activeScale by animateFloatAsState(
-        targetValue = if (activeIndex >= 0 && wordProgress < 1f) 1.12f else 1.0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
-        label = "karaoke-word-scale",
-    )
+    // 每个词**各自**一个缩放动画：成为当前词时 1.0 弹到 1.12（spring），离开时平滑回落。
+    // ⚠️ 之前只用一个共享的 animateFloatAsState：它在词与词之间的 target 恒为 1.12，
+    //    所以只有最后一个词（target 真变成 1.0 时）能看到动画，中间词全是瞬切。
+    val wordScales = wordRanges.mapIndexed { index, _ ->
+        key(index) {
+            animateFloatAsState(
+                targetValue = if (index == activeIndex) 1.12f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                label = "karaoke-word-scale-$index",
+            ).value
+        }
+    }
 
     val heightDp = with(LocalDensity.current) { layout.size.height.toDp() }
     Canvas(
@@ -847,7 +866,7 @@ private fun KaraokeWordLine(
                 if (right <= left) return@forEachIndexed
                 val cx = (left + right) / 2f
                 val cy = (top + bottom) / 2f
-                val targetScale = if (index == activeIndex) activeScale else 1f
+                val targetScale = wordScales.getOrElse(index) { 1f }
                 withTransform({
                     translate(cx, cy)
                     scale(targetScale, targetScale, pivot = Offset.Zero)
