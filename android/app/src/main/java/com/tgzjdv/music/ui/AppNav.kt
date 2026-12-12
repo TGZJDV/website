@@ -176,6 +176,10 @@ fun AppRoot() {
 
     // 沉浸歌词：整屏（不受 Scaffold inset 限制），否则横屏左侧 80px 会露出页面底色
     val immersiveFullscreen = ImmersiveUi.fullscreen
+    // ⚠️ 玻璃模式下 Scaffold 是透明的（为了夹缝透明），所以必须自己垫一层整屏背景，
+    //    否则透明区域露出的是窗口黑底而不是用户背景/页面底色。
+    Box(modifier = Modifier.fillMaxSize()) {
+    AppBackground(bgState, cheap = true)
     Scaffold(
         contentWindowInsets = if (immersiveFullscreen) {
             WindowInsets(0, 0, 0, 0)
@@ -187,6 +191,8 @@ fun AppRoot() {
             // 沉浸歌词：底色用纯黑，任何重组瞬间都不会闪出浅色
             immersiveFullscreen -> androidx.compose.ui.graphics.Color.Black
             navStyle == NavStyle.M3_EXPRESSIVE -> MaterialTheme.colorScheme.background
+            // 液态玻璃：底色透明，底栏/迷你播放条的「夹缝」才能透出背景层
+            navStyle == NavStyle.LIQUID_GLASS -> androidx.compose.ui.graphics.Color.Transparent
             else -> AppPalette.surface
         },
         bottomBar = {
@@ -417,6 +423,7 @@ fun AppRoot() {
                 }
             }
         }
+    }
     }
 }
 
