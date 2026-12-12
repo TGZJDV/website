@@ -105,11 +105,13 @@ class PlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
-        // 均衡器：跟随播放器的音频会话
+        // 均衡器 + 频谱：跟随播放器的音频会话
         EqualizerManager.attach(this, player.audioSessionId)
+        AudioSpectrum.setSessionId(player.audioSessionId)
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 EqualizerManager.attach(this@PlaybackService, audioSessionId)
+                AudioSpectrum.setSessionId(audioSessionId)
             }
         })
 

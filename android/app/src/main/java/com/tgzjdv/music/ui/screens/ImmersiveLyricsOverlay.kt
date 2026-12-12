@@ -91,6 +91,13 @@ import com.tgzjdv.music.playback.PlayerManager
 import com.tgzjdv.music.ui.components.SongCover
 import com.tgzjdv.music.ui.theme.LocalIsExpressive
 import kotlin.math.sin
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.mutableIntStateOf
+import com.tgzjdv.music.playback.AudioSpectrum
 
 // ============================================================
 //  歌词配色（沉浸模式专用，存 SharedPreferences）
@@ -177,7 +184,27 @@ fun ImmersiveLyricsOverlay(
     var preset by remember { mutableStateOf(readColorPreset(context)) }
     var showColorPanel by remember { mutableStateOf(false) }
 
-    // ---- 横屏 + 全屏：锁横屏、隐藏系统栏、允许画进刘海区、窗口底色转黑 ----
+    // ---- 真频谱（Visualizer 需要 RECORD_AUDIO）：进入时申请/开启，退出释放 ----
+    val spectrumPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> AudioSpectrum.setEnabled(granted) }
+    LaunchedEffect(Unit) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            AudioSpectrum.setEnabled(true)
+        } else {
+            spectrumPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { AudioSpectrum.setEnabled(false) }
+    }
+
+    // ---- 横屏 + 全屏：锁横屏、隐藏系统栏、允许画进刘海区 ----
+    // ⚠️ 绝对不要动 WindowCompat.setDecorFitsSystemWindows：
+    //    整个 App 是 enableEdgeToEdge()（decorFits=false）的，
+    //    这里改成 true 再改回去会把竖屏页面的 insets 搞坏（页面被顶下去/右移）。
     DisposableEffect(Unit) {
         val activity = context.findActivity()
         val window = activity?.window
@@ -185,18 +212,13 @@ fun ImmersiveLyricsOverlay(
         val previousCutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window?.attributes?.layoutInDisplayCutoutMode
         } else null
-        val previousBg = window?.decorView?.background
 
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        // 关键：横屏时状态栏/刘海占的是**左侧**那条区域，默认不往里画就会露出窗口底色（白条）
-        window?.let {
-            WindowCompat.setDecorFitsSystemWindows(it, false)
-            it.decorView.setBackgroundColor(AndroidColor.BLACK)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                it.attributes = it.attributes.apply {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window?.attributes = window.attributes.apply {
+                // 横屏时刘海在左侧，只有画进挖孔区才不会露出底色白条
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
@@ -206,11 +228,9 @@ fun ImmersiveLyricsOverlay(
 
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
-            window?.let {
-                WindowCompat.setDecorFitsSystemWindows(it, true)
-                runCatching { it.decorView.background = previousBg }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && previousCutout != null) {
-                    it.attributes = it.attributes.apply { layoutInDisplayCutoutMode = previousCutout }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && previousCutout != null) {
+                window?.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = previousCutout
                 }
             }
             activity?.requestedOrientation =
@@ -275,6 +295,16 @@ fun ImmersiveLyricsOverlay(
                 if (showColorPanel) showColorPanel = false else controlsVisible = !controlsVisible
             },
     ) {
+        // ---------- 背景层：细而晕染开的频谱（真 FFT，藏在内容背后） ----------
+        BackgroundSpectrum(
+            playing = isPlaying,
+            colors = preset.colors,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(170.dp),
+        )
+
         // ---------- 背景：封面模糊 + 暗色氛围 ----------
         val bgCover = ApiClient.coverUrl(song)
         if (bgCover != null) {
@@ -473,16 +503,6 @@ fun ImmersiveLyricsOverlay(
                 }
             }
         }
-
-        // ---------- 底部：光晕频谱条 ----------
-        GlowSpectrumBar(
-            playing = isPlaying,
-            colors = preset.colors,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(64.dp),
-        )
     }
 }
 
@@ -579,20 +599,23 @@ private fun ImmersiveLyricLine(
 }
 
 // ============================================================
-//  底部光晕频谱条
+//  背景光晕频谱（真 FFT，藏在内容背后）
 // ============================================================
-//  说明：这里用的是**跟随时间平滑起伏的合成频谱**（不是真实 FFT ——
-//  真实 FFT 需要 Visualizer + 录音权限，且 ExoPlayer 在独立进程里）。
-//  视觉上足够"活"，暂停时整体压低。
+//  - 数据来自 AudioSpectrum（PlaybackService 里的 ExoPlayer audioSessionId + Visualizer）
+//  - 视觉：细条 + 大半径模糊(blur) + 低透明度 → "晕染在背景里"，不抢内容、不挡控件
+//  - 上方叠一层黑色渐隐，让频谱向上自然溶解进背景
+//  - 未授权/无数据时回退为极轻的缓慢起伏（不假装是频谱，幅度压得很低）
 @Composable
-private fun GlowSpectrumBar(
+private fun BackgroundSpectrum(
     playing: Boolean,
     colors: List<Color>,
     modifier: Modifier = Modifier,
 ) {
-    // 用 floatState 存相位：在 draw 里读取 → 只触发重绘，不重组
+    val barCount = 72
+    val smoothed = remember { FloatArray(barCount) }
+    var frame by remember { mutableIntStateOf(0) }
     val phase = remember { mutableFloatStateOf(0f) }
-    val amplitude = remember { mutableFloatStateOf(if (playing) 1f else 0.25f) }
+
     LaunchedEffect(Unit) {
         var last = 0L
         while (true) {
@@ -600,53 +623,66 @@ private fun GlowSpectrumBar(
                 if (last == 0L) last = now
                 phase.floatValue += (now - last) / 1_000_000_000f
                 last = now
-                val target = if (playing) 1f else 0.25f
-                amplitude.floatValue += (target - amplitude.floatValue) * 0.05f
+                val raw = AudioSpectrum.snapshot()
+                val hasReal = raw.isNotEmpty() && playing
+                for (i in 0 until barCount) {
+                    val target = if (hasReal) {
+                        // 对数取 bin：低频占更多条，符合听感
+                        val norm = i.toFloat() / (barCount - 1)
+                        val binF = (Math.pow(norm.toDouble(), 2.2) * (raw.size - 1)).toInt()
+                        val v = raw.getOrElse(binF) { 0f }
+                        (v * 2.2f).coerceIn(0f, 1f)
+                    } else {
+                        // 无数据：极轻的呼吸感（不冒充频谱，幅度很小）
+                        val s = 0.5f + 0.5f * sin(phase.floatValue * 0.8f + i * 0.35f)
+                        if (playing) s * 0.16f else 0f
+                    }
+                    // 平滑跟随（上升快、下落慢，像真的电平表）
+                    val cur = smoothed[i]
+                    smoothed[i] = if (target > cur) cur + (target - cur) * 0.55f
+                    else cur + (target - cur) * 0.12f
+                }
+                frame++
             }
         }
     }
-    Canvas(modifier = modifier) {
-        val n = 56
-        val t = phase.floatValue
-        val amp = amplitude.floatValue
-        val barW = size.width / (n * 1.7f)
+
+    // 关键：blur 到很大半径 + 低 alpha，做出"晕染在背景里"的观感
+    Canvas(
+        modifier = modifier
+            .alpha(0.55f)
+            .blur(28.dp),
+    ) {
+        @Suppress("UNUSED_EXPRESSION")
+        frame // 读 state → 每帧重绘（但只重绘这一层，不重组）
+        val n = barCount
+        val barW = size.width / (n * 2.2f)
         val gap = (size.width - barW * n) / (n + 1)
         val maxH = size.height
         for (i in 0 until n) {
-            // 多正弦叠加 → 有机起伏（不同相位，避免整齐划一）
-            val s1 = 0.5f + 0.5f * sin(t * 2.2f + i * 0.55f)
-            val s2 = 0.5f + 0.5f * sin(t * 3.7f + i * 1.21f + 1.3f)
-            val s3 = 0.5f + 0.5f * sin(t * 1.3f + i * 0.23f + 2.1f)
-            val energy = (0.45f * s1 + 0.35f * s2 + 0.20f * s3)
-            // 低频（左侧）更高，模拟真实频谱形状
-            val tilt = 1f - (i.toFloat() / n) * 0.55f
-            val h = (maxH * (0.10f + 0.90f * energy * amp * tilt)).coerceIn(2f, maxH)
+            val v = smoothed[i].coerceIn(0f, 1f)
+            val h = (maxH * (0.04f + 0.96f * v)).coerceAtLeast(1.5f)
             val x = gap + i * (barW + gap)
-            val colorIndex = (i.toFloat() / (n - 1) * (colors.size - 1))
-            val c = lerpColor(colors, colorIndex)
-            // 光晕：三层递减透明度的圆角矩形叠出"发光"观感
+            val c = lerpColor(colors, i.toFloat() / (n - 1) * (colors.size - 1))
             drawRoundRect(
-                color = c.copy(alpha = 0.10f),
-                topLeft = Offset(x - barW * 0.9f, maxH - h - 6f),
-                size = Size(barW * 2.8f, h + 10f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW * 1.4f),
-            )
-            drawRoundRect(
-                color = c.copy(alpha = 0.22f),
-                topLeft = Offset(x - barW * 0.4f, maxH - h - 3f),
-                size = Size(barW * 1.8f, h + 4f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW * 0.9f),
-            )
-            drawRoundRect(
-                color = c.copy(alpha = 0.92f),
+                color = c.copy(alpha = 0.55f),
                 topLeft = Offset(x, maxH - h),
                 size = Size(barW, h),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW, barW),
             )
         }
+        // 向上溶解：频谱顶部渐隐进背景
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.95f),
+                0.55f to Color.Black.copy(alpha = 0.55f),
+                1f to Color.Transparent,
+            ),
+            topLeft = Offset.Zero,
+            size = Size(size.width, size.height),
+        )
     }
 }
-
 /** 在色带里按 float 索引插值取色 */
 private fun lerpColor(colors: List<Color>, index: Float): Color {
     if (colors.isEmpty()) return Color.White
