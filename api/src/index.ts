@@ -20,6 +20,7 @@ import adminRoutes from './routes/admin';
 import importRoutes from './routes/import';
 import downloadRoutes from './routes/download';
 import { hitRateLimit, clientIp } from './ratelimit';
+import { runChecks, buildStatus, renderStatusPage } from './status';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -121,4 +122,29 @@ app.onError((err, c) => {
   return c.json({ error: '服务器内部错误' }, 500);
 });
 
-export default app;
+// 状态页：数据 + 页面（status.tgzjdv.cn 走路由到本 Worker）
+app.get('/api/status', async (c) => {
+  const data: any = await buildStatus(c.env, 30)
+  // 库里还没有数据（首次部署/cron 未到点）→ 立刻补一次，页面不至于空着
+  if (data.targets.every((x: any) => x.checks === 0)) {
+    c.executionCtx.waitUntil(runChecks(c.env))
+  }
+  return c.json(data, 200, { 'Cache-Control': 'public, max-age=60' })
+})
+
+app.get('/status', (c) =>
+  c.html(renderStatusPage(), 200, { 'Cache-Control': 'public, max-age=120' })
+)
+
+// 首页也给状态页（当访问 status.tgzjdv.cn 根路径时）
+app.get('/', (c) =>
+  c.html(renderStatusPage(), 200, { 'Cache-Control': 'public, max-age=120' })
+)
+
+export default {
+  fetch: app.fetch,
+  // cron：每 5 分钟探活一次（见 wrangler.toml [triggers]）
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runChecks(env))
+  },
+}
