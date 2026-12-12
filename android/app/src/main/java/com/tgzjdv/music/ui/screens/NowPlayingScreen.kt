@@ -339,6 +339,11 @@ fun NowPlayingScreen(
         val sb = StringBuilder()
         word.lrc.lines().forEach { raw ->
             if (raw.isBlank()) return@forEach
+            // 清洗：丢掉「纯中文、且没有逐字标签」的行 —— 那是之前融合残留的译文行，
+            // 不删掉会作为独立行留在列表里（末尾多出一两条）。
+            val plainText = stripLrcTags(raw)
+            val hasWordTags = raw.contains(Regex("<\\d{1,3}:\\d{2}"))
+            if (!hasWordTags && hasCjk(plainText)) return@forEach
             sb.appendLine(raw)
             val text = stripLrcTags(raw)
             if (text.isEmpty() || hasCjk(text)) return@forEach   // 原文里已是中文 → 跳过，保证幂等
