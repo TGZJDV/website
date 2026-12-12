@@ -467,11 +467,39 @@ private fun AppBackground(bgState: BackgroundStore.State, cheap: Boolean = false
     // 原因：NavHost 内容带状态栏 inset，缝隙里露出的正是这层全局背景 —— 之前是
     // 自定义背景图 + 白雾，于是状态栏那条和纯色的 Expressive 页面拼成一道突兀的色带。
     if (LocalIsExpressive.current) {
+        // M3 Expressive：**也显示用户自定义背景**（以前直接平铺纯色，导致"m3 主题把背景隐藏了"）。
+        // 为了不影响 Expressive 的层级感，图上面压一层半透明主题色。
+        val expressiveModel: Any? = when (bgState.mode) {
+            BgMode.LOCAL -> bgState.localUri?.takeIf { it.isNotBlank() }
+            BgMode.UAPI -> BackgroundStore.uapiFile()?.takeIf { it.exists() }
+            BgMode.NONE -> null
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background),
         )
+        if (expressiveModel != null) {
+            AsyncImage(
+                model = expressiveModel,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.Low,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.90f),
+                            )
+                        )
+                    ),
+            )
+        }
         return
     }
 

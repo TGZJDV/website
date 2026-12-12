@@ -65,6 +65,8 @@ data class LyricCandidateUi(
 @Composable
 fun LyricSourcePanel(
     candidates: List<LyricCandidateUi>,
+    /** 融合入口：同时存在「逐字原文」和「翻译」候选时可用 */
+    onFuse: ((word: LyricCandidate, translation: LyricCandidate) -> Unit)? = null,
     loading: Boolean,
     error: String?,
     previewingId: String?,
@@ -137,6 +139,37 @@ fun LyricSourcePanel(
                     .heightIn(max = 240.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
+                // 「融合逐字原文 + 逐行翻译」：两个候选各取所需，本地拼一份
+                if (onFuse != null) {
+                    val wordCand = candidates.firstOrNull { it.wordByWord }
+                    val transCand = candidates.firstOrNull { it.candidate.source == "netease-translation" }
+                    if (wordCand != null && transCand != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+                                .clickable { onFuse(wordCand.candidate, transCand.candidate) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                "融合：逐字原文 + 逐行翻译",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "逐字取「${wordCand.label}」，译文取「${transCand.label}」",
+                                color = AppPalette.muted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
                 candidates.forEach { item ->
                     LyricCandidateRow(
                         item = item,

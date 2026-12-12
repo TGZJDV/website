@@ -252,15 +252,16 @@ app.get('/:id/lyric-candidates', authRequired, async (c) => {
           synced: lrcHasTimeline(candidateLrc),
         });
 
-        // 有翻译时额外一条：正文 = 原文 + 空行 + 翻译（客户端可直接预览）
-        // 翻译候选固定 line：原文优先用 plain lrc（没有才退回 enhanced）
+        // 有翻译时额外一条：正文 = 原文 + 空行 + 翻译（客户端按「两块」配对：原文逐字 + 译文）
+        // ⚠️ 原文优先用 **enhanced（逐字）**：这样译文候选也保留逐字时间轴，
+        //    客户端合并后就是「逐字原文 + 非逐字译文」共存（以前这里优先 plain，导致翻译版本没有逐字）。
         const translation = lyric.tlyric?.trim();
         if (translation) {
-          const base = plain || candidateLrc;
+          const base = candidateLrc || plain;
           candidates.push({
             id: `netease-translation-${item.sourceId}`,
             source: 'netease-translation',
-            type: 'line',
+            type: enhanced !== null ? 'word' : 'line',
             title: `${label}（翻译）`,
             subtitle: item.album,
             lrc: `${base}\n\n${translation}`,

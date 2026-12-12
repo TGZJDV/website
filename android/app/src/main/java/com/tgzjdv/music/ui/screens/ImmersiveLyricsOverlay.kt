@@ -494,18 +494,18 @@ fun ImmersiveLyricsOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { PlayerManager.prev() }) {
-                        Icon(Icons.Rounded.SkipPrevious, "上一首", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(26.dp))
+                        Icon(Icons.Rounded.SkipPrevious, "上一首", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(32.dp))
                     }
                     IconButton(onClick = { PlayerManager.toggle() }) {
                         Icon(
                             if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             if (isPlaying) "暂停" else "播放",
                             tint = Color.White,
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(42.dp),
                         )
                     }
                     IconButton(onClick = { PlayerManager.next() }) {
-                        Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(26.dp))
+                        Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(32.dp))
                     }
                     // 循环模式：关 → 列表循环 → 单曲循环
                     val repeatActive = playerState.repeatMode != androidx.media3.common.Player.REPEAT_MODE_OFF
@@ -522,7 +522,7 @@ fun ImmersiveLyricsOverlay(
                                 else -> "循环已关闭"
                             },
                             tint = if (repeatActive) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.55f),
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(30.dp),
                         )
                     }
                 }
@@ -568,37 +568,14 @@ fun ImmersiveLyricsOverlay(
                     }
                 }
 
-                // 右上：垂直排列（调色板 / 译文开关 / 关闭）
+                // 右上：垂直排列 —— 关闭（最上）/ 译文（有译文才出现）/ 调色板
                 if (controlsVisible) {
+                    val hasTranslation = lines.any { !it.translation.isNullOrBlank() }
                     Column(
                         modifier = Modifier.align(Alignment.TopEnd),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        IconButton(
-                            onClick = { showColorPanel = !showColorPanel },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.Black.copy(alpha = 0.35f)),
-                        ) {
-                            Icon(Icons.Rounded.Palette, contentDescription = "歌词配色", tint = Color.White)
-                        }
-                        IconButton(
-                            onClick = { LyricsPrefs.toggleTranslation() },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.Black.copy(alpha = 0.35f)),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Translate,
-                                contentDescription = if (LyricsPrefs.showTranslation) "隐藏译文" else "显示译文",
-                                tint = if (LyricsPrefs.showTranslation) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color.White.copy(alpha = 0.6f)
-                                },
-                            )
-                        }
                         IconButton(
                             onClick = onExit,
                             modifier = Modifier
@@ -606,6 +583,32 @@ fun ImmersiveLyricsOverlay(
                                 .background(Color.Black.copy(alpha = 0.35f)),
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = "退出沉浸歌词", tint = Color.White)
+                        }
+                        if (hasTranslation) {
+                            IconButton(
+                                onClick = { LyricsPrefs.toggleTranslation() },
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.Black.copy(alpha = 0.35f)),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Translate,
+                                    contentDescription = if (LyricsPrefs.showTranslation) "隐藏译文" else "显示译文",
+                                    tint = if (LyricsPrefs.showTranslation) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        Color.White.copy(alpha = 0.6f)
+                                    },
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { showColorPanel = !showColorPanel },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.35f)),
+                        ) {
+                            Icon(Icons.Rounded.Palette, contentDescription = "歌词配色", tint = Color.White)
                         }
                     }
                 }

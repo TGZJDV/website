@@ -279,6 +279,30 @@ fun NowPlayingScreen(
         scope.launch { runCatching { listState.scrollToItem(0) } }
     }
 
+    /**
+     * 融合：把「逐字原文候选」+「逐行翻译候选」在本地拼成一份 LRC。
+     *
+     * 翻译候选的正文是「原文块 + 空行 + 译文块」，这里只取译文块，
+     * 与逐字原文拼成「逐字原文块 + 空行 + 译文块」——解析后就是
+     * 逐字卡拉OK + 下方译文（两者共存）。
+     */
+    fun fuseLyric(word: LyricCandidate, translation: LyricCandidate) {
+        val blocks = translation.lrc.split(Regex("\\n[ \\t]*\\n")).filter { it.isNotBlank() }
+        val transBlock = (if (blocks.size >= 2) blocks[1] else translation.lrc).trim()
+        val merged = word.lrc.trimEnd() + "\n\n" + transBlock
+        val parsed = LyricParseCache.parse("fused:${song.id}:${word.id}:${translation.id}", merged)
+        lyricPreview = LyricPreviewState(
+            candidateId = "fused-${word.id}",
+            sourceLabel = "融合（逐字 + 翻译）",
+            raw = merged,
+            timed = parsed.isNotEmpty() && LrcParser.isTimed(parsed),
+            lines = parsed.take(MAX_LYRIC_PREVIEW_LINES),
+            totalLines = parsed.size,
+        )
+        showLyricSources = false
+        scope.launch { runCatching { listState.scrollToItem(0) } }
+    }
+
     /** 管理员：把预览的歌词原文保存到服务器 → Toast + 退出预览 + 重拉歌词 */
     fun saveLyricPreview() {
         val preview = lyricPreview ?: return
@@ -494,8 +518,8 @@ fun NowPlayingScreen(
                     tint = if (sleepTimer.active || showSleepPanel) MaterialTheme.colorScheme.primary else if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted,
                 )
             }
-            // 译文开关（原文 + 译文共存）
-            IconButton(onClick = { LyricsPrefs.toggleTranslation() }) {
+            // 译文开关：只有当前歌词**真的有译文**时才显示
+            if (displayLines.any { !it.translation.isNullOrBlank() }) IconButton(onClick = { LyricsPrefs.toggleTranslation() }) {
                 Icon(
                     Icons.Rounded.Translate,
                     contentDescription = if (LyricsPrefs.showTranslation) "隐藏译文" else "显示译文",
@@ -712,6 +736,7 @@ fun NowPlayingScreen(
                     error = lyricCandidatesError,
                     previewingId = lyricPreview?.candidateId,
                     onSelect = { previewLyric(it) },
+                    onFuse = { word, trans -> fuseLyric(word, trans) },
                     onRetry = { openLyricSources() },
                     onClose = { showLyricSources = false },
                     modifier = Modifier

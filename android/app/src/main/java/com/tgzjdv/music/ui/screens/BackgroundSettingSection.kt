@@ -1,6 +1,14 @@
 package com.tgzjdv.music.ui.screens
 
 import android.content.Intent
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.TextButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -144,6 +152,11 @@ fun BackgroundSettingSection() {
             leadingIcon = Icons.Rounded.Image,
             onClick = { /* 具体操作在下方按钮里 */ },
         )
+
+        Spacer(Modifier.height(10.dp))
+
+        // ---------- 背景收藏（随机图点收藏保存，单独列表管理） ----------
+        FavoriteBackgroundSection()
 
         Spacer(Modifier.height(10.dp))
 
@@ -372,6 +385,104 @@ private fun <T> ChipFlow(
                             style = MaterialTheme.typography.labelSmall,
                             color = if (active) AppPrimary else AppPalette.muted,
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 背景收藏区：把「当前正在用的随机背景」收藏起来，列表里可一键应用 / 删除。
+ */
+@Composable
+private fun FavoriteBackgroundSection() {
+    val ctx = LocalContext.current
+    var items by remember { mutableStateOf(BackgroundStore.favorites()) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val bg by BackgroundStore.state.collectAsState()
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "背景收藏",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = AppPalette.text,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = {
+                    val saved = BackgroundStore.favoriteCurrent()
+                    msg = if (saved != null) {
+                        items = BackgroundStore.favorites()
+                        "已收藏当前背景"
+                    } else {
+                        "当前没有可收藏的随机背景"
+                    }
+                },
+            ) {
+                Icon(Icons.Rounded.Favorite, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("收藏当前", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        Text(
+            "收藏会保存图片本身（不联网也能用）；点缩略图即应用，点 ✕ 删除。",
+            style = MaterialTheme.typography.bodySmall,
+            color = AppPalette.muted,
+        )
+        if (msg != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(msg!!, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        }
+        Spacer(Modifier.height(8.dp))
+
+        if (items.isEmpty()) {
+            Text(
+                "还没有收藏的背景。用「换一张」换到喜欢的图，再点右上角「收藏当前」。",
+                style = MaterialTheme.typography.labelSmall,
+                color = AppPalette.muted,
+            )
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(items.size) { idx ->
+                    val file = items[idx]
+                    Box(
+                        modifier = Modifier
+                            .size(width = 96.dp, height = 132.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                if (BackgroundStore.applyFavorite(file)) {
+                                    msg = "已应用这张背景"
+                                    items = BackgroundStore.favorites()
+                                }
+                            },
+                    ) {
+                        AsyncImage(
+                            model = file,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        IconButton(
+                            onClick = {
+                                if (BackgroundStore.removeFavorite(file)) {
+                                    msg = "已删除"
+                                    items = BackgroundStore.favorites()
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                        ) {
+                            Icon(Icons.Rounded.Close, "删除收藏", tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
                     }
                 }
             }

@@ -39,10 +39,32 @@ object LrcParser {
     fun hasWordTags(raw: String): Boolean = WORD_HINT.containsMatchIn(raw)
 
     fun parse(raw: String): List<LrcLine> {
+        // 翻译歌词的格式是「原文块 + 空行 + 翻译块」两段拼接，
+        // 所以先按空行切块，再【按块配对】而不是只看时间戳相等：
+        // 逐字原文（enhanced/yrc 转出来的行时间）和翻译（plain lrc 的行时间）
+        // 经常差几十毫秒，严格相等会配不上。
+        val blocks = raw.split(Regex("\\n[ \\t]*\\n"))
+            .map { parseBlock(it) }
+            .filter { it.isNotEmpty() }
+
+        if (blocks.isEmpty()) return emptyList()
+
+        val firstTimed = blocks[0].isNotEmpty() && blocks[0][0].timeMs >= 0
+        if (blocks.size >= 2 && firstTimed && blocks[1].isNotEmpty() && blocks[1][0].timeMs >= 0) {
+            return pairTranslation(blocks[0], blocks[1])
+        }
+
+        val all = blocks.flatten()
+        val timed = all.filter { it.timeMs >= 0 }
+        return if (timed.isNotEmpty()) mergeTranslations(all.sortedBy { it.timeMs }) else all
+    }
+
+    /** 解析单个块（空行分隔出来的一段） */
+    private fun parseBlock(block: String): List<LrcLine> {
         val timed = mutableListOf<LrcLine>()
         val plain = mutableListOf<LrcLine>()
 
-        raw.lines().forEach { line ->
+        block.lines().forEach { line ->
             val matches = TAG.findAll(line).toList()
             if (matches.isEmpty()) {
                 val t = stripWordTags(line).trim()
@@ -57,8 +79,37 @@ object LrcParser {
                 timed.add(LrcLine(timeMs, text, words))
             }
         }
+        return if (timed.isNotEmpty()) timed.sortedBy { it.timeMs } else plain
+    }
 
-        return if (timed.isNotEmpty()) mergeTranslations(timed.sortedBy { it.timeMs }) else plain
+    /**
+     * 把「原文块」和「译文块」按时间就近配对。
+     *
+     * 这就是「逐字原文 + 非逐字译文」共存的关键：
+     * 原文保留 words（逐字卡拉OK），译文只作为 translation 显示在下面。
+     * 容差 900ms（逐字与普通 LRC 的行时间经常差几十~几百毫秒）。
+     */
+    private fun pairTranslation(main: List<LrcLine>, trans: List<LrcLine>): List<LrcLine> {
+        // ⚠️ 必须用「单调双指针」而不是「贪心找最近」：
+        //    译文块经常比原文块少几行（比如少了「编曲/制作人」这类 credit），
+        //    贪心会让译文的第 1 行错配到原文的第 1 行，导致整段译文**整体错开一行**。
+        //    双指针保证配对顺序单调，缺行时跳过对应的一侧。
+        val tolerance = 900L
+        val out = ArrayList<LrcLine>(main.size)
+        var j = 0
+        for (m in main) {
+            // 跳过明显比原文早太多的译文行
+            while (j < trans.size && trans[j].timeMs < m.timeMs - tolerance) j++
+            val cand = trans.getOrNull(j)
+            if (cand != null && kotlin.math.abs(cand.timeMs - m.timeMs) <= tolerance) {
+                val tr = cand.text.trim()
+                out.add(if (tr.isEmpty()) m else m.copy(translation = tr))
+                j++
+            } else {
+                out.add(m)
+            }
+        }
+        return out
     }
 
     /**

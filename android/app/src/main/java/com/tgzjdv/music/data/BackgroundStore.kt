@@ -128,4 +128,54 @@ object BackgroundStore {
             version = next,
         )
     }
+
+    // ---------------- 背景收藏 ----------------
+    //  收藏的图放在 filesDir/bg_fav（与 bg_uapi_* 分开，换图时不会被清掉），
+    //  列表按时间倒序，可一键应用或删除。
+
+    /** 收藏目录 */
+    private fun favDir(): File? {
+        val ctx = appContext ?: return null
+        return File(ctx.filesDir, "bg_fav").apply { mkdirs() }
+    }
+
+    /** 收藏列表（按收藏时间倒序） */
+    fun favorites(): List<File> =
+        favDir()?.listFiles { f -> f.isFile && f.length() > 0 }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+
+    /** 收藏「当前正在用的随机背景」；成功返回收藏文件 */
+    fun favoriteCurrent(): File? {
+        val cur = uapiFile()?.takeIf { it.exists() } ?: return null
+        val dir = favDir() ?: return null
+        val target = File(dir, "fav_${System.currentTimeMillis()}.jpg")
+        return runCatching {
+            cur.copyTo(target, overwrite = true)
+            target
+        }.getOrNull()
+    }
+
+    /** 应用某个收藏（复制成新的 bg_uapi_<version>，并切换为 UAPI 模式） */
+    fun applyFavorite(file: File): Boolean {
+        val ctx = appContext ?: return false
+        if (!file.exists()) return false
+        val next = _state.value.version + 1
+        val target = File(ctx.filesDir, "bg_uapi_$next.jpg")
+        val ok = runCatching { file.copyTo(target, overwrite = true) }.isSuccess
+        if (!ok) return false
+        runCatching {
+            ctx.filesDir.listFiles { f -> f.name.startsWith("bg_uapi_") && f.name != target.name }
+                ?.forEach { it.delete() }
+        }
+        sp?.edit()
+            ?.putString(K_MODE, BgMode.UAPI.name)
+            ?.putInt(K_VERSION, next)
+            ?.apply()
+        _state.value = _state.value.copy(mode = BgMode.UAPI, version = next)
+        return true
+    }
+
+    /** 删除收藏 */
+    fun removeFavorite(file: File): Boolean = runCatching { file.delete() }.getOrDefault(false)
 }
