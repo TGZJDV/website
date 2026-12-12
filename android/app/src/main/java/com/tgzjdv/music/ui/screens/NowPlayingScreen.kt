@@ -123,6 +123,7 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.material.icons.rounded.ScreenRotation
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -157,6 +158,8 @@ fun NowPlayingScreen(
     val sleepTimer by SleepTimerStore.state.collectAsState()
     // 面板内联在播放页里展开/收起；不用 ModalBottomSheet（跨 window 采样玻璃会画错/崩）
     var showSleepPanel by remember { mutableStateOf(false) }
+    // 横屏沉浸歌词模式
+    var showImmersive by remember { mutableStateOf(false) }
 
     var lyrics by remember { mutableStateOf<List<LrcLine>>(emptyList()) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -330,6 +333,21 @@ fun NowPlayingScreen(
         }
     }
 
+    // 沉浸歌词模式：全屏横屏渲染并提前 return（不再组合竖屏页面，省资源）
+    if (showImmersive) {
+        ImmersiveLyricsOverlay(
+            song = song,
+            lines = displayLines,
+            timed = displayTimed,
+            positionMs = state.positionMs,
+            isPlaying = state.isPlaying,
+            fallbackProgressMs = state.positionMs,
+            durationMs = state.durationMs,
+            onExit = { showImmersive = false },
+        )
+        return
+    }
+
     // 手动滚动歌词后暂停自动跟随，4 秒无操作再恢复（用 DragInteraction 区分「用户拖动」和程序滚动）
     var followPaused by remember { mutableStateOf(false) }
     var pauseTick by remember { mutableIntStateOf(0) }
@@ -447,6 +465,14 @@ fun NowPlayingScreen(
                     Icons.Rounded.Bedtime,
                     contentDescription = "睡眠定时器",
                     tint = if (sleepTimer.active || showSleepPanel) MaterialTheme.colorScheme.primary else if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted,
+                )
+            }
+            // 沉浸歌词（横屏）：全屏大字歌词 + 逐字卡拉OK
+            IconButton(onClick = { showImmersive = true }) {
+                Icon(
+                    Icons.Rounded.ScreenRotation,
+                    contentDescription = "沉浸歌词（横屏）",
+                    tint = if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted,
                 )
             }
             // 音效 / 均衡器入口
@@ -773,7 +799,7 @@ fun NowPlayingScreen(
  * - 逐字行（Enhanced LRC）在当前行做卡拉OK高亮：已唱完的字用主色加粗。
  */
 @Composable
-private fun LyricLineItem(
+internal fun LyricLineItem(
     line: LrcLine,
     active: Boolean,
     positionProvider: () -> Long,
