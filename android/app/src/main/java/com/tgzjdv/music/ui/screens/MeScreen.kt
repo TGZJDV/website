@@ -210,20 +210,20 @@ fun MeScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = user!!.username,
+                            text = user?.username.orEmpty(),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
-                        if (user!!.isAdmin == 1) {
+                        if (user?.isAdmin == 1) {
                             Spacer(Modifier.width(6.dp))
                             TitleBadge("管理员", AppAccent)
                         }
-                        if (!user!!.title.isNullOrBlank()) {
+                        if (!user?.title.isNullOrBlank()) {
                             Spacer(Modifier.width(6.dp))
-                            TitleBadge(user!!.title!!)
+                            TitleBadge(user?.title!!)
                         }
                     }
-                    Text(user!!.email, color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
+                    Text(user?.email.orEmpty(), color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -243,7 +243,7 @@ fun MeScreen(
                     Spacer(Modifier.width(4.dp))
                     Text("上传音乐")
                 }
-                if (user!!.isAdmin == 1) {
+                if (user?.isAdmin == 1) {
                     Button(
                         onClick = onAdmin,
                         shape = RoundedCornerShape(50),
@@ -258,7 +258,7 @@ fun MeScreen(
         }
 
         // 管理员：导入在线歌曲（搜索网易云 → 试听 → 保存入库）
-        if (user!!.isAdmin == 1) {
+        if (user?.isAdmin == 1) {
             item {
                 Row(
                     modifier = Modifier

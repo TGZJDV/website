@@ -94,6 +94,38 @@ object LrcParser {
         //    译文块经常比原文块少几行（比如少了「编曲/制作人」这类 credit），
         //    贪心会让译文的第 1 行错配到原文的第 1 行，导致整段译文**整体错开一行**。
         //    双指针保证配对顺序单调，缺行时跳过对应的一侧。
+        // ⚠️ 网易云的 tlyric 是「逐行镜像原文」的（行数/顺序一致，含 credit 行），
+        //    但它的时间戳来自 plain LRC，和 yrc 转出来的逐字行经常差 >1 秒 ——
+        //    按时间配对会把译文往前错一整行（现象：译文出现在原文上一行后面）。
+        //    所以：**行数接近时按索引一一配对**，只有行数差很多才退回时间配对。
+        val closeCount = kotlin.math.abs(main.size - trans.size) <=
+            maxOf(2, (main.size * 0.2f).toInt())
+        // 行数接近还不够：还要看「逐个对应的时间差是否一致」。
+        //   一致（如整体早 1.5s）→ 说明两段是镜像的，按索引配对最准；
+        //   不一致（如译文少了 credit 行，差值从 -5s 跳到 -0.1s）→ 说明有缺行，退回时间配对。
+        val diffs = main.indices.mapNotNull { i ->
+            trans.getOrNull(i)?.let { main[i].timeMs - it.timeMs }
+        }
+        val consistent = diffs.size >= 2 &&
+            (diffs.max() - diffs.min()) <= 1500L
+        val sameCount = main.size == trans.size
+        val medianDiff = if (diffs.isEmpty()) Long.MAX_VALUE else diffs.sorted()[diffs.size / 2]
+        // 行数完全相同 + 时间差一致 → 镜像（可按索引配，容许整体漂移）；
+        // 行数不同时，只有「整体基本对齐」才按索引配，否则说明有缺行 → 走时间配对。
+        if (sameCount && consistent) {
+            return main.mapIndexed { i, m ->
+                val tr = trans.getOrNull(i)?.text?.trim().orEmpty()
+                if (tr.isEmpty()) m else m.copy(translation = tr)
+            }
+        }
+
+        if (closeCount && consistent && kotlin.math.abs(medianDiff) <= 800L) {
+            return main.mapIndexed { i, m ->
+                val tr = trans.getOrNull(i)?.text?.trim().orEmpty()
+                if (tr.isEmpty()) m else m.copy(translation = tr)
+            }
+        }
+
         val tolerance = 900L
         val out = ArrayList<LrcLine>(main.size)
         var j = 0
