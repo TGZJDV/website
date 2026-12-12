@@ -192,43 +192,43 @@ function fmtTime(ts){
   const d = new Date(ts*1000);
   return d.toLocaleString('zh-CN', { hour12:false });
 }
-fetch('/api/status').then(r=>r.json()).then(data=>{
+fetch('/api/status').then(r => r.json()).then(data => {
   document.getElementById('hint').textContent =
     '最后更新于 ' + fmtTime(data.updatedAt) + '（每 5 分钟更新）';
-  const cards = data.targets.map(t=>{
-    const bars = t.buckets.map(b=>{
-      const r = b.total === 0 ? 'empty' : (b.ok === b.total ? 'ok' : (b.ok === 0 ? 'down' : 'partial'));
+  const cards = data.targets.map(t => {
+    const bars = t.buckets.map(b => {
+      const state = b.total === 0 ? 'empty' : (b.ok === b.total ? 'ok' : (b.ok === 0 ? 'down' : 'partial'));
       const h = b.total === 0 ? 6 : Math.max(10, Math.round(34 * (b.ok / b.total)));
-      return '<div class="bar" title="' + (b.total? Math.round(100*b.ok/b.total)+'% 可用' : '无数据')
-        + '" style="height:' + h + 'px;background:' + BUCKET_COLORS[r] + '"></div>';
+      const tip = b.total ? Math.round(100 * b.ok / b.total) + '% 可用' : '无数据';
+      return '<div class="bar" title="' + tip + '" style="height:' + h + 'px;background:' + BUCKET_COLORS[state] + '"></div>';
     }).join('');
-    const uptime = t.uptime == null ? '—' : (t.uptime*100).toFixed(3) + '%';
+    const uptime = t.uptime == null ? '—' : (t.uptime * 100).toFixed(3) + '%';
     return '<div class="card">'
       + '<div class="row"><span class="name">' + t.label + '</span>' + pill(t.up) + '</div>'
       + '<div class="bars">' + bars + '</div>'
       + '<div class="meta"><span>' + data.days + ' 天前</span><span>可用率 ' + uptime
-      + ' · 延迟 ' + (t.lastLatency==null?'—':t.lastLatency+' ms') + '</span><span>现今</span></div>'
+      + ' · 延迟 ' + (t.lastLatency == null ? '—' : t.lastLatency + ' ms') + '</span><span>现今</span></div>'
       + '</div>';
   }).join('');
-  document.getElementById(''cards'').innerHTML = cards;
+  document.getElementById('cards').innerHTML = cards;
+
   if (data.metrics) {
     const m = data.metrics;
-    const gb = (m.storageBytes / 1073741824).toFixed(2);
-    const items = [
-      [''曲库'', m.songs + '' 首''],
-      [''用户'', m.users + '' 人''],
-      [''存储用量'', gb + '' GB''],
-      [''评论'', m.comments + '' 条''],
+    const rows = [
+      ['曲库', m.songs + ' 首'],
+      ['用户', m.users + ' 人'],
+      ['评论', m.comments + ' 条']
     ];
-    document.getElementById(''metrics-row'').innerHTML = items.map(
-      ([k, v]) => ''<div><div style="font-size:12px;color:#8a8f97">'' + k + ''</div><div style="font-size:16px;font-weight:600">'' + v + ''</div></div>''
-    ).join('''');
-    document.getElementById(''metrics'').style.display = ''block'';
+    if (m.storageBytes > 0) rows.push(['存储用量', (m.storageBytes / 1073741824).toFixed(2) + ' GB']);
+    document.getElementById('metrics-row').innerHTML = rows.map(function (it) {
+      return '<div><div style="font-size:12px;color:#8a8f97">' + it[0] + '</div>'
+        + '<div style="font-size:16px;font-weight:600">' + it[1] + '</div></div>';
+    }).join('');
+    document.getElementById('metrics').style.display = 'block';
   }
-}).catch(e=>{
+}).catch(function (e) {
   document.getElementById('hint').textContent = '状态数据加载失败：' + e;
-});
-</script>
+});</script>
 </body>
 </html>`;
 }
