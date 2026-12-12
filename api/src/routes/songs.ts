@@ -294,12 +294,42 @@ app.get('/:id/lyric-candidates', authRequired, async (c) => {
   });
 });
 
+// ---------- 每用户上传配额 ----------
+// 目的：注册即上传如果没有任何上限，被刷号后可以把 OSS 存满、把账单刷爆。
+const MAX_USER_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2GB / 用户
+const MAX_USER_SONGS = 500;                           // 500 首 / 用户
+
+async function checkUploadQuota(env: Env, userId: number): Promise<string | null> {
+  const row = await env.DB.prepare(
+    'SELECT COALESCE(upload_bytes,0) AS used, (SELECT COUNT(*) FROM songs WHERE uploader_id = ?) AS songs FROM users WHERE id = ?'
+  )
+    .bind(userId, userId)
+    .first<{ used: number; songs: number }>();
+  const used = Number(row?.used ?? 0);
+  const songs = Number(row?.songs ?? 0);
+  if (used >= MAX_USER_UPLOAD_BYTES) {
+    return `存储空间已满（每人上限 ${Math.round(MAX_USER_UPLOAD_BYTES / 1024 / 1024 / 1024)}GB）`;
+  }
+  if (songs >= MAX_USER_SONGS) return `歌曲数量已达上限（${MAX_USER_SONGS} 首）`;
+  return null;
+}
+
+async function addUploadBytes(env: Env, userId: number, bytes: number): Promise<void> {
+  if (!Number.isFinite(bytes) || bytes <= 0) return;
+  await env.DB.prepare('UPDATE users SET upload_bytes = COALESCE(upload_bytes,0) + ? WHERE id = ?')
+    .bind(Math.floor(bytes), userId)
+    .run();
+}
 // ---------- 预签名上传：前端直传 OSS（避免 Worker 中转，上传更快） ----------
 app.post('/presign', authRequired, async (c) => {
   const user = c.get('user');
   const body = await c.req.json();
   const title = String(body.title || '').trim();
   if (!title) return c.json({ error: '请填写歌曲标题' }, 400);
+
+  // 配额检查（超限直接拒绝，不再签发上传地址）
+  const quotaError = await checkUploadQuota(c.env, Number(user.id));
+  if (quotaError) return c.json({ error: quotaError }, 403);
 
   const id = crypto.randomUUID();
   const audioKey = makeKey('songs', id, getExtension(String(body.audioName || 'audio.mp3')));
@@ -346,11 +376,20 @@ app.post('/complete', authRequired, async (c) => {
   const genre = String(body.genre || '其他').trim();
   const duration = Math.max(0, Math.floor(Number(body.duration) || 0));
 
+  // 只认 OSS 上真实存在的对象：防止「签了 URL 但没传/传了个空文件」也登记成歌曲，
+  // 同时把真实字节数累加到用户配额。
+  const storage = s3(c.env);
+  const audioSize = await storage.getObjectSize(audioKey);
+  if (audioSize == null) return c.json({ error: '音频文件尚未上传成功' }, 400);
+  if (audioSize > MAX_AUDIO) return c.json({ error: '音频文件不能超过 100MB' }, 400);
+
   const res = await c.env.DB.prepare(
     'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   )
     .bind(title, artist, genre, coverKey, audioKey, lyricsKey, duration, user.id)
     .run();
+
+  await addUploadBytes(c.env, Number(user.id), audioSize);
 
   return c.json({ success: true, id: Number(res.meta.last_row_id) }, 201);
 });
@@ -362,6 +401,8 @@ const MAX_LYRICS = 512 * 1024;       // 512KB
 
 app.post('/', authRequired, async (c) => {
   const user = c.get('user');
+  const quotaError = await checkUploadQuota(c.env, Number(user.id));
+  if (quotaError) return c.json({ error: quotaError }, 403);
   const form = await c.req.formData();
 
   const title = String(form.get('title') || '').trim();
@@ -400,6 +441,11 @@ app.post('/', authRequired, async (c) => {
   )
     .bind(title, artist, genre, coverKey, audioKey, lyricsKey, Math.max(0, Math.floor(duration)), user.id)
     .run();
+
+  // 累加配额用量（音频 + 封面 + 歌词）
+  const uploadedBytes =
+    audio.size + (cover instanceof File ? cover.size : 0) + (lyrics instanceof File ? lyrics.size : 0);
+  await addUploadBytes(c.env, Number(user.id), uploadedBytes);
 
   return c.json({ success: true, id: Number(res.meta.last_row_id) }, 201);
 });

@@ -277,6 +277,17 @@ export class S3Storage {
     return this.getRange(key, `bytes=0-${Math.max(0, maxBytes - 1)}`, maxBytes);
   }
 
+  /** 取对象字节数（HEAD，不下载内容）；不存在返回 null */
+  async getObjectSize(key: string): Promise<number | null> {
+    try {
+      const res = await fetch(await this.getSignedUrl(key, 300), { method: 'HEAD' });
+      if (!res.ok) return null;
+      const n = Number(res.headers.get('content-length') || 0);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    } catch {
+      return null;
+    }
+  }
   /** 服务器端读取对象**末尾** n 字节（ID3v1 标签在文件尾部） */
   async getTail(key: string, n = 128): Promise<Uint8Array | null> {
     const res = await fetch(await this.getSignedUrl(key, 600), {

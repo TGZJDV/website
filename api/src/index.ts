@@ -1,5 +1,12 @@
 // ============================================================
-// Workers 入口：Hono 应用
+//  Workers 入口：Hono 应用
+//
+//  安全基线（2026-12 加固）：
+//   ① CORS 白名单（不再 cors() 全开）
+//   ② 按路由分级的 IP 限流（登录/发码/注册/评论/上传/默认）
+//   ③ 基础安全响应头
+//
+//  限流失败策略是 fail-open：限流表异常时放行，避免把整站打死。
 // ============================================================
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -12,11 +19,85 @@ import commentRoutes from './routes/comments';
 import adminRoutes from './routes/admin';
 import importRoutes from './routes/import';
 import downloadRoutes from './routes/download';
+import { hitRateLimit, clientIp } from './ratelimit';
 
 const app = new Hono<{ Bindings: Env }>();
 
-// 跨域（前端部署在 Pages 时配置允许的源）
-app.use('*', cors());
+/** 允许的前端来源（可用环境变量 ALLOWED_ORIGINS 追加，逗号分隔） */
+const DEFAULT_ORIGINS = [
+  'https://music.tgzjdv.cn',
+  'https://tgzjdv.cn',
+  'https://www.tgzjdv.cn',
+  'https://music.famousmusic.asia',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
+
+function allowedOrigins(env: Env): string[] {
+  const raw = (env as unknown as { ALLOWED_ORIGINS?: string }).ALLOWED_ORIGINS;
+  if (!raw) return DEFAULT_ORIGINS;
+  const extra = String(raw)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...new Set([...DEFAULT_ORIGINS, ...extra])];
+}
+
+// ① CORS：只回显白名单内的 Origin
+app.use('*', async (c, next) => {
+  const origins = allowedOrigins(c.env);
+  return cors({
+    // 不在白名单的 Origin 直接不返回 CORS 头（浏览器会拦掉，且不泄露白名单内容）
+    origin: (origin) => (origin && origins.includes(origin) ? origin : ''),
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization'],
+    maxAge: 86400,
+  })(c, next);
+});
+
+// ③ 基础安全头
+app.use('*', async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('X-Frame-Options', 'DENY');
+});
+
+/**
+ * ② 分级限流：按 method + path 命中第一条规则生效。
+ * 数字含义 = 每 IP 每窗口允许的次数。
+ */
+const RATE_RULES: Array<{
+  name: string;
+  method?: string;
+  test: (path: string) => boolean;
+  limit: number;
+  windowSec: number;
+}> = [
+  { name: 'login', method: 'POST', test: (p) => p === '/api/auth/login' || p === '/api/auth/reset-password', limit: 10, windowSec: 60 },
+  { name: 'sendcode', method: 'POST', test: (p) => p === '/api/auth/send-code', limit: 5, windowSec: 600 },
+  { name: 'register', method: 'POST', test: (p) => p === '/api/auth/register', limit: 5, windowSec: 3600 },
+  { name: 'comment', test: (p) => p.startsWith('/api/comments'), limit: 20, windowSec: 60 },
+  { name: 'upload', test: (p) => p.startsWith('/api/songs/presign') || p.startsWith('/api/songs/complete') || p === '/api/songs', limit: 20, windowSec: 3600 },
+  { name: 'admin-import', test: (p) => p.startsWith('/api/admin/import'), limit: 30, windowSec: 600 },
+  { name: 'admin', test: (p) => p.startsWith('/api/admin'), limit: 120, windowSec: 60 },
+  { name: 'api', test: () => true, limit: 300, windowSec: 60 },
+];
+
+app.use('/api/*', async (c, next) => {
+  const path = c.req.path;
+  const method = c.req.method;
+  const rule = RATE_RULES.find((r) => (!r.method || r.method === method) && r.test(path));
+  if (!rule) return next();
+
+  const key = `ip:${clientIp(c)}:${rule.name}`;
+  const result = await hitRateLimit(c.env, key, rule.limit, rule.windowSec);
+  if (!result.allowed) {
+    c.header('Retry-After', String(result.retryAfterSec));
+    return c.json({ error: '操作过于频繁，请稍后再试', retryAfter: result.retryAfterSec }, 429);
+  }
+  return next();
+});
 
 // 健康检查
 app.get('/api/health', (c) => c.json({ ok: true, time: new Date().toISOString() }));

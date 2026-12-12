@@ -8,6 +8,7 @@ import type { Env, AppVariables } from '../types';
 import { hashPassword, randomSalt, signJwt, authRequired } from '../auth';
 import { generateCode } from '../utils';
 import { sendVerificationEmail } from '../email';
+import { hitRateLimit } from '../ratelimit';
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -41,6 +42,15 @@ const resetSchema = z.object({
 });
 
 /** 校验并消费验证码（成功返回 true） */
+const MAX_CODE_ATTEMPTS = 5;
+
+/**
+ * 校验并消费验证码（成功返回 true）。
+ *
+ * 安全要点：**限制尝试次数**。
+ * 6 位数字 + 5 分钟有效期，如果不限次数可以被脚本爆破；
+ * 这里每次输错 attempts+1，达到上限直接删除该验证码（必须重新发送）。
+ */
 async function verifyCode(
   db: D1Database,
   email: string,
@@ -49,11 +59,32 @@ async function verifyCode(
 ): Promise<boolean> {
   const row = await db
     .prepare(
-      "SELECT id FROM email_codes WHERE email = ? AND code = ? AND purpose = ? AND expires_at > strftime('%s','now') ORDER BY created_at DESC LIMIT 1"
+      "SELECT id, code, attempts FROM email_codes WHERE email = ? AND purpose = ? AND expires_at > strftime('%s','now') ORDER BY created_at DESC LIMIT 1"
     )
-    .bind(email, code, purpose)
-    .first();
+    .bind(email, purpose)
+    .first<{ id: number; code: string; attempts: number }>();
+
   if (!row) return false;
+
+  // 已超出尝试上限 → 作废，要求重发
+  if (Number(row.attempts) >= MAX_CODE_ATTEMPTS) {
+    await db.prepare('DELETE FROM email_codes WHERE email = ? AND purpose = ?').bind(email, purpose).run();
+    return false;
+  }
+
+  if (String(row.code) !== code) {
+    await db
+      .prepare('UPDATE email_codes SET attempts = attempts + 1 WHERE id = ?')
+      .bind(row.id)
+      .run();
+    // 这一把刚好到上限 → 直接删掉，别让它继续被试
+    const nowAttempts = Number(row.attempts) + 1;
+    if (nowAttempts >= MAX_CODE_ATTEMPTS) {
+      await db.prepare('DELETE FROM email_codes WHERE email = ? AND purpose = ?').bind(email, purpose).run();
+    }
+    return false;
+  }
+
   await db.prepare('DELETE FROM email_codes WHERE email = ? AND purpose = ?').bind(email, purpose).run();
   return true;
 }
@@ -62,6 +93,13 @@ async function verifyCode(
 app.post('/send-code', zValidator('json', sendCodeSchema), async (c) => {
   const { email, purpose } = c.req.valid('json');
   const normalized = email.toLowerCase().trim();
+
+  // 同一邮箱 10 分钟内最多 3 封（防止被刷邮件额度 / 轰炸别人邮箱）
+  const limit = await hitRateLimit(c.env, `email:${normalized}:sendcode`, 3, 600);
+  if (!limit.allowed) {
+    c.header('Retry-After', String(limit.retryAfterSec));
+    return c.json({ error: '该邮箱验证码发送过于频繁，请稍后再试', retryAfter: limit.retryAfterSec }, 429);
+  }
 
   if (purpose === 'register') {
     const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(normalized).first();
