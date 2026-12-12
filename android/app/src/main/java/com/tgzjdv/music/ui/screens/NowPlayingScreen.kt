@@ -450,7 +450,7 @@ fun NowPlayingScreen(
                     MaterialTheme.typography.titleMedium
                 },
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
@@ -765,7 +765,7 @@ private fun KaraokeWordLine(
     val density = LocalDensity.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val maxTextWidthPx = with(density) { (screenWidthDp.dp - 56.dp).roundToPx() }.coerceAtLeast(64)
-    // 当前逐字行只排 **1 行**：
+    // 当前逐字行排 **2 行**（超长按 Clip 截断，不用省略号）：
     // ① 词内扫光/缩放依赖逐词的水平包围盒，折行时同一个词会被拆到两行，几何会错乱；
     // ② 2 行的当前行整体变高、向上顶到「切换歌词」图标，观感很乱。
     // 超长时按省略号收尾（非当前行仍然是两行换行）。
@@ -773,9 +773,9 @@ private fun KaraokeWordLine(
         measurer.measure(
             text = AnnotatedString(plain),
             style = style,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            softWrap = false,
+            maxLines = 2,
+            overflow = TextOverflow.Clip,
+            softWrap = true,
             constraints = Constraints(maxWidth = maxTextWidthPx),
         )
     }
@@ -858,36 +858,53 @@ private fun KaraokeWordLine(
             .height(heightDp + verticalPadding * 2)
             .padding(vertical = verticalPadding, horizontal = 8.dp),
     ) {
+        val textLen = layout.layoutInput.text.length
+        // 居中排版后每行自身居中；这里再整体居中一次
         val dx = ((size.width - layout.size.width) / 2f).coerceAtLeast(0f)
+        fun wordFraction(index: Int): Float = when {
+            index < activeIndex -> 1f
+            index == activeIndex -> wordProgress
+            else -> 0f
+        }
         translate(dx, 0f) {
             wordRanges.forEachIndexed { index, r ->
-                val len = layout.layoutInput.text.length
-                if (r.startChar >= len) return@forEachIndexed
+                if (r.startChar >= textLen) return@forEachIndexed
+                val endChar = r.endChar.coerceAtMost(textLen)
+                if (endChar <= r.startChar) return@forEachIndexed
+                val wordLen = (endChar - r.startChar).toFloat()
+                val fraction = wordFraction(index)
+
                 val firstBox = layout.getBoundingBox(r.startChar)
-                val lastBox = layout.getBoundingBox((r.endChar - 1).coerceAtMost(len - 1))
+                val lastBox = layout.getBoundingBox(endChar - 1)
+                // 同一个词被折行拆到两行时，缩放会把两行字符一起放大 → 位置错乱，所以折行不缩放
+                val sameLine = kotlin.math.abs(firstBox.top - lastBox.top) < 1f
+                val targetScale = if (sameLine) wordScales.getOrElse(index) { 1f } else 1f
+
                 val left = firstBox.left
                 val right = lastBox.right
                 val top = minOf(firstBox.top, lastBox.top)
                 val bottom = maxOf(firstBox.bottom, lastBox.bottom)
-                if (right <= left) return@forEachIndexed
                 val cx = (left + right) / 2f
                 val cy = (top + bottom) / 2f
-                val targetScale = wordScales.getOrElse(index) { 1f }
+
                 withTransform({
-                    translate(cx, cy)
-                    scale(targetScale, targetScale, pivot = Offset.Zero)
-                    translate(-cx, -cy)
+                    if (targetScale != 1f) {
+                        translate(cx, cy)
+                        scale(targetScale, targetScale, pivot = Offset.Zero)
+                        translate(-cx, -cy)
+                    }
                 }) {
                     clipRect(left, top, right, bottom) {
                         drawText(layout, color = baseColor)
                     }
-                    val fillRight = when {
-                        index < activeIndex -> right
-                        index == activeIndex -> left + (right - left) * wordProgress
-                        else -> left
-                    }
-                    if (fillRight > left) {
-                        clipRect(left, top, fillRight, bottom) {
+                    // 主色**逐字**推进：折行时每个字只在自己的行内被裁剪，不会跨行错位
+                    val sungChars = fraction * wordLen
+                    for (ci in r.startChar until endChar) {
+                        val local = (sungChars - (ci - r.startChar)).coerceIn(0f, 1f)
+                        if (local <= 0f) continue
+                        val box = layout.getBoundingBox(ci)
+                        val clipRight = box.left + (box.right - box.left) * local
+                        clipRect(box.left, box.top, clipRight, box.bottom) {
                             drawText(layout, color = sungColor)
                         }
                     }
