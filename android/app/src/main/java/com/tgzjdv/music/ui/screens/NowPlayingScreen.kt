@@ -116,6 +116,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.gestures.animateScrollBy
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -314,7 +318,23 @@ fun NowPlayingScreen(
     LaunchedEffect(lineIndex, followPaused, displayTimed) {
         // +1：LazyColumn 第一项是顶部 40dp 占位
         if (!followPaused && lineIndex >= 0 && displayTimed) {
-            runCatching { listState.animateScrollToItem(lineIndex + 1) }
+            runCatching {
+                // ⚠️ 不能用 animateScrollToItem：它把目标项滚到**顶部**，而列表是垂直居中的，
+                // 于是每换一句都会先顶一下（观感就是"卡一下"）。改成「平滑滚到视口正中」。
+                val targetIndex = lineIndex + 1
+                val info = listState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+                if (item != null) {
+                    val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                    val itemCenter = item.offset + item.size / 2f
+                    listState.animateScrollBy(
+                        value = itemCenter - viewportCenter,
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    )
+                } else {
+                    listState.animateScrollToItem(targetIndex)
+                }
+            }
         }
     }
 
@@ -835,19 +855,30 @@ private fun KaraokeWordLine(
         }
     }
 
-    // 每个词**各自**一个缩放动画：成为当前词时 1.0 弹到 1.12（spring），离开时平滑回落。
-    // ⚠️ 之前只用一个共享的 animateFloatAsState：它在词与词之间的 target 恒为 1.12，
-    //    所以只有最后一个词（target 真变成 1.0 时）能看到动画，中间词全是瞬切。
-    val wordScales = wordRanges.mapIndexed { index, _ ->
-        key(index) {
-            animateFloatAsState(
-                targetValue = if (index == activeIndex) 1.12f else 1f,
+    // 只保留 **两个** 动画：当前词弹上去、上一个词回落。
+    // ⚠️ 之前是「每个词各建一个 animateFloatAsState，并在 composition 里读值」：
+    //    ① 换句时一次新建 N 个动画；② 每帧读 animated value → 整行重组。
+    //    这是「换句歌词卡一下」的主因。现在在 Canvas 的 draw 里读 Animatable.value，
+    //    只触发重绘、不触发重组。
+    val inScale = remember { Animatable(1f) }
+    val outScale = remember { Animatable(1f) }
+    var prevActiveIndex by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(activeIndex) {
+        val prev = prevActiveIndex
+        prevActiveIndex = activeIndex
+        if (prev >= 0 && prev != activeIndex) {
+            outScale.snapTo(1.12f)
+            outScale.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
+        }
+        if (activeIndex >= 0) {
+            inScale.snapTo(1f)
+            inScale.animateTo(
+                targetValue = 1.12f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
                     stiffness = Spring.StiffnessMediumLow,
                 ),
-                label = "karaoke-word-scale-$index",
-            ).value
+            )
         }
     }
 
@@ -878,7 +909,12 @@ private fun KaraokeWordLine(
                 val lastBox = layout.getBoundingBox(endChar - 1)
                 // 同一个词被折行拆到两行时，缩放会把两行字符一起放大 → 位置错乱，所以折行不缩放
                 val sameLine = kotlin.math.abs(firstBox.top - lastBox.top) < 1f
-                val targetScale = if (sameLine) wordScales.getOrElse(index) { 1f } else 1f
+                val targetScale = when {
+                    !sameLine -> 1f
+                    index == activeIndex -> inScale.value
+                    index == prevActiveIndex -> outScale.value
+                    else -> 1f
+                }
 
                 val left = firstBox.left
                 val right = lastBox.right
