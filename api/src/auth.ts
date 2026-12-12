@@ -31,7 +31,7 @@ export function randomSalt(): string {
 }
 
 /** 新的 PBKDF2 迭代次数（OWASP 建议 SHA-256 ≥ 210000；旧数据是 60000） */
-export const PBKDF2_ITERATIONS = 210000
+export const PBKDF2_ITERATIONS = 100000
 const LEGACY_ITERATIONS = 60000
 
 async function pbkdf2(password: string, salt: string, iterations: number): Promise<string> {
