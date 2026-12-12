@@ -124,6 +124,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.runtime.saveable.rememberSaveable
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -159,7 +160,7 @@ fun NowPlayingScreen(
     // 面板内联在播放页里展开/收起；不用 ModalBottomSheet（跨 window 采样玻璃会画错/崩）
     var showSleepPanel by remember { mutableStateOf(false) }
     // 横屏沉浸歌词模式
-    var showImmersive by remember { mutableStateOf(false) }
+    var showImmersive by rememberSaveable { mutableStateOf(false) }
 
     var lyrics by remember { mutableStateOf<List<LrcLine>>(emptyList()) }
     var lyricsLoading by remember { mutableStateOf(false) }
