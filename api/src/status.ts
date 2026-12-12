@@ -70,6 +70,9 @@ export async function runChecks(env: Env): Promise<void> {
     results.map((r) => stmt.bind(r.key, r.ok ? 1 : 0, r.latency, now))
   );
 
+  // 告警：某个目标连续 2 次失败 → 发一封邮件（状态变化时才发，恢复也发一封）
+  await maybeAlert(env, results).catch(() => {})
+
   // 只保留 40 天历史
   await env.DB.prepare('DELETE FROM status_checks WHERE checked_at < ?')
     .bind(now - 40 * 86400)
@@ -171,6 +174,10 @@ export function renderStatusPage(): string {
   <h1>服务状态</h1>
   <div class="sub" id="hint">加载中…</div>
   <div id="cards"></div>
+  <div class="card" id="metrics" style="display:none">
+    <div class="row"><span class="name">业务概览</span></div>
+    <div id="metrics-row" style="display:flex;flex-wrap:wrap;gap:14px;color:#555"></div>
+  </div>
   <div class="foot">自建状态页 · 每 5 分钟探测一次 · 数据来自 Cloudflare Worker + D1</div>
 </div>
 <script>
@@ -203,11 +210,116 @@ fetch('/api/status').then(r=>r.json()).then(data=>{
       + ' · 延迟 ' + (t.lastLatency==null?'—':t.lastLatency+' ms') + '</span><span>现今</span></div>'
       + '</div>';
   }).join('');
-  document.getElementById('cards').innerHTML = cards;
+  document.getElementById(''cards'').innerHTML = cards;
+  if (data.metrics) {
+    const m = data.metrics;
+    const gb = (m.storageBytes / 1073741824).toFixed(2);
+    const items = [
+      [''曲库'', m.songs + '' 首''],
+      [''用户'', m.users + '' 人''],
+      [''存储用量'', gb + '' GB''],
+      [''评论'', m.comments + '' 条''],
+    ];
+    document.getElementById(''metrics-row'').innerHTML = items.map(
+      ([k, v]) => ''<div><div style="font-size:12px;color:#8a8f97">'' + k + ''</div><div style="font-size:16px;font-weight:600">'' + v + ''</div></div>''
+    ).join('''');
+    document.getElementById(''metrics'').style.display = ''block'';
+  }
 }).catch(e=>{
   document.getElementById('hint').textContent = '状态数据加载失败：' + e;
 });
 </script>
 </body>
 </html>`;
+}
+// ============================================================
+//  故障告警（邮件）：连续 2 次失败 → 提醒；恢复 → 再提醒一次
+//  去重：用 D1 的 status_alerts 记每个目标上次通知过的状态
+// ============================================================
+async function maybeAlert(
+  env: Env,
+  results: Array<{ key: string; ok: boolean; latency: number }>
+): Promise<void> {
+  const failing = results.filter((r) => !r.ok)
+  if (failing.length === 0 && results.every((r) => r.ok)) {
+    // 全部正常：把之前标红的目标清除（恢复通知在下面按状态变化发）
+  }
+  for (const r of results) {
+    const row = await env.DB.prepare('SELECT alerted FROM status_alerts WHERE target = ?')
+      .bind(r.key)
+      .first<{ alerted: number }>();
+    const wasAlerted = (row?.alerted ?? 0) === 1;
+
+    if (!r.ok) {
+      // 连续 2 次失败才算真故障
+      const last2 = await env.DB.prepare(
+        'SELECT ok FROM status_checks WHERE target = ? ORDER BY checked_at DESC LIMIT 2'
+      )
+        .bind(r.key)
+        .all<{ ok: number }>();
+      const rows = last2.results ?? [];
+      const twoFails = rows.length >= 2 && rows.every((x) => x.ok === 0);
+      if (twoFails && !wasAlerted) {
+        await notify(env, `【故障】${labelOf(r.key)} 不可用`, `${labelOf(r.key)} 连续 2 次探测失败，请检查。`);
+        await upsertAlert(env, r.key, 1);
+      }
+    } else if (wasAlerted) {
+      await notify(env, `【恢复】${labelOf(r.key)} 已恢复`, `${labelOf(r.key)} 已恢复正常。`);
+      await upsertAlert(env, r.key, 0);
+    }
+  }
+}
+
+function labelOf(key: string): string {
+  return TARGETS.find((t) => t.key === key)?.label ?? key;
+}
+
+async function upsertAlert(env: Env, target: string, alerted: number): Promise<void> {
+  await env.DB.prepare(
+    'INSERT INTO status_alerts (target, alerted, updated_at) VALUES (?, ?, ?) ' +
+      'ON CONFLICT(target) DO UPDATE SET alerted = excluded.alerted, updated_at = excluded.updated_at'
+  )
+    .bind(target, alerted, Math.floor(Date.now() / 1000))
+    .run()
+    .catch(() => {});
+}
+
+/** 发告警邮件给管理员（复用现有 Resend 配置） */
+async function notify(env: Env, subject: string, text: string): Promise<void> {
+  const apiKey = env.RESEND_API_KEY;
+  if (!apiKey) return; // 没配置就静默跳过
+  const rows = await env.DB.prepare('SELECT email FROM users WHERE is_admin = 1 LIMIT 5')
+    .all<{ email: string }>()
+    .catch(() => ({ results: [] as Array<{ email: string }> }));
+  const to = (rows.results ?? []).map((r) => r.email).filter(Boolean);
+  if (to.length === 0) return;
+  const from = env.EMAIL_FROM || 'TGZJDV Music <onboarding@resend.dev>';
+  await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from,
+      to,
+      subject,
+      html: `<div style="font:15px/1.7 system-ui,sans-serif"><p>${text}</p><p style="color:#888">来自 <a href="https://status.tgzjdv.cn/">status.tgzjdv.cn</a></p></div>`,
+    }),
+  }).catch(() => {});
+}
+
+// ============================================================
+//  业务指标（状态页第二块）
+// ============================================================
+export async function buildMetrics(env: Env): Promise<unknown> {
+  const [songs, users, bytes, comments] = await Promise.all([
+    env.DB.prepare('SELECT COUNT(*) AS c FROM songs').first<{ c: number }>().catch(() => null),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM users').first<{ c: number }>().catch(() => null),
+    env.DB.prepare('SELECT COALESCE(SUM(upload_bytes),0) AS s FROM users').first<{ s: number }>().catch(() => null),
+    env.DB.prepare('SELECT COUNT(*) AS c FROM comments').first<{ c: number }>().catch(() => null),
+  ]);
+  return {
+    songs: Number(songs?.c ?? 0),
+    users: Number(users?.c ?? 0),
+    storageBytes: Number(bytes?.s ?? 0),
+    comments: Number(comments?.c ?? 0),
+  };
 }

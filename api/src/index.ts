@@ -20,7 +20,7 @@ import adminRoutes from './routes/admin';
 import importRoutes from './routes/import';
 import downloadRoutes from './routes/download';
 import { hitRateLimit, clientIp } from './ratelimit';
-import { runChecks, buildStatus, renderStatusPage } from './status';
+import { runChecks, buildStatus, renderStatusPage, buildMetrics } from './status';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -129,7 +129,8 @@ app.get('/api/status', async (c) => {
   if (data.targets.every((x: any) => x.checks === 0)) {
     c.executionCtx.waitUntil(runChecks(c.env))
   }
-  return c.json(data, 200, { 'Cache-Control': 'public, max-age=60' })
+  const metrics = await buildMetrics(c.env)
+  return c.json({ ...(data as object), metrics }, 200, { 'Cache-Control': 'public, max-age=60' })
 })
 
 app.get('/status', (c) =>
