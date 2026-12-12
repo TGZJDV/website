@@ -4,6 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -45,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +61,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -84,19 +90,72 @@ import com.tgzjdv.music.playback.LrcParser
 import com.tgzjdv.music.playback.PlayerManager
 import com.tgzjdv.music.ui.components.SongCover
 import com.tgzjdv.music.ui.theme.LocalIsExpressive
+import kotlin.math.sin
+
+// ============================================================
+//  歌词配色（沉浸模式专用，存 SharedPreferences）
+// ============================================================
+enum class LyricColorPreset(val label: String, val colors: List<Color>) {
+    PINK_PURPLE(
+        "粉紫青",
+        listOf(Color(0xFFFF7BC6), Color(0xFFB388FF), Color(0xFF66E6FF)),
+    ),
+    SUNSET(
+        "晚霞橙",
+        listOf(Color(0xFFFFB74D), Color(0xFFFF7043), Color(0xFFFF5C8A)),
+    ),
+    MINT(
+        "薄荷青",
+        listOf(Color(0xFF7CFFB2), Color(0xFF4DD0E1), Color(0xFF3D8BFF)),
+    ),
+    BLUE_VIOLET(
+        "蓝紫",
+        listOf(Color(0xFF64B5F6), Color(0xFF7C4DFF), Color(0xFFE040FB)),
+    ),
+    WHITE(
+        "纯白",
+        listOf(Color.White, Color(0xFFE8F0FF)),
+    ),
+    GOLD(
+        "流光金",
+        listOf(Color(0xFFFFF176), Color(0xFFFFC107), Color(0xFFFF9800)),
+    );
+
+    companion object {
+        fun fromName(name: String?): LyricColorPreset =
+            entries.firstOrNull { it.name == name } ?: PINK_PURPLE
+    }
+}
+
+private const val LYRIC_PREF = "immersive_lyrics"
+private const val KEY_COLOR_PRESET = "color_preset"
+
+private fun readColorPreset(context: Context): LyricColorPreset =
+    LyricColorPreset.fromName(
+        context.getSharedPreferences(LYRIC_PREF, Context.MODE_PRIVATE)
+            .getString(KEY_COLOR_PRESET, null)
+    )
+
+private fun saveColorPreset(context: Context, preset: LyricColorPreset) {
+    context.getSharedPreferences(LYRIC_PREF, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_COLOR_PRESET, preset.name)
+        .apply()
+}
 
 /**
  * 横屏沉浸歌词模式。
  *
  * 设计参考（**只借思路，不使用 Folia 的任何代码** —— 它是 AGPL-3.0）：
- *   Folia 的歌词引擎把「排版」和「动画」拆开：文本只排一次，每帧只做裁剪/位移/透明度；
- *   每行有独立进出场状态，只有当前行活跃；滚动以当前行为锚点缓动居中。
+ *   排版与动画分离（文本只排一次，每帧只裁剪绘制）、只有当前行活跃、
+ *   以当前行为锚点缓动居中、封面模糊作氛围背景、底部可视化。
  *
- * 本实现的落地方式：
- *   - 左栏：封面 + 歌名 + 进度 + 播放控制（约 300dp）
- *   - 右栏：沉浸歌词 —— 当前行**词级错落漂浮** + **彩色渐变**逐字推进；非当前行缩小压暗
- *   - 背景：封面模糊 + 暗色氛围压暗（用封面本身调色，不加额外素材）
- *   - 点击空白：隐藏/显示控制区；✕ 退出并恢复竖屏
+ * 交互：
+ *   - 左栏：封面 + 歌名 + 进度 + 播放控制
+ *   - 右栏：沉浸歌词（当前行彩色渐变逐字推进；非当前行压暗）
+ *   - 右上：调色板按钮 → 选歌词配色（6 种，含渐变，持久化）
+ *   - 底部：**光晕频谱条**（跟随播放/暂停起伏，颜色跟配色走）
+ *   - 点击空白：隐藏/显示控制；✕ 退出并恢复竖屏
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -113,26 +172,53 @@ fun ImmersiveLyricsOverlay(
     val listState = rememberLazyListState()
     var controlsVisible by remember { mutableStateOf(true) }
     val isExpressive = LocalIsExpressive.current
-
-    // ---- 横屏 + 全屏：进入锁定横屏、隐藏系统栏；退出/销毁时恢复 ----
     val context = LocalContext.current
     val view = LocalView.current
+    var preset by remember { mutableStateOf(readColorPreset(context)) }
+    var showColorPanel by remember { mutableStateOf(false) }
+
+    // ---- 横屏 + 全屏：锁横屏、隐藏系统栏、允许画进刘海区、窗口底色转黑 ----
     DisposableEffect(Unit) {
         val activity = context.findActivity()
+        val window = activity?.window
         val previousOrientation = activity?.requestedOrientation
+        val previousCutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window?.attributes?.layoutInDisplayCutoutMode
+        } else null
+        val previousBg = window?.decorView?.background
+
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        val controller = activity?.window?.let { WindowCompat.getInsetsController(it, view) }
+        // 关键：横屏时状态栏/刘海占的是**左侧**那条区域，默认不往里画就会露出窗口底色（白条）
+        window?.let {
+            WindowCompat.setDecorFitsSystemWindows(it, false)
+            it.decorView.setBackgroundColor(AndroidColor.BLACK)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                it.attributes = it.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                }
+            }
+        }
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
+
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
+            window?.let {
+                WindowCompat.setDecorFitsSystemWindows(it, true)
+                runCatching { it.decorView.background = previousBg }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && previousCutout != null) {
+                    it.attributes = it.attributes.apply { layoutInDisplayCutoutMode = previousCutout }
+                }
+            }
             activity?.requestedOrientation =
                 previousOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
-    // ---- 帧级插值位置（进度是 500ms 轮询，直接算词内进度会一顿一顿）----
+    // ---- 帧级插值位置（进度 500ms 轮询）----
     var smoothPos by remember { mutableLongStateOf(positionMs) }
     var anchorPos by remember { mutableLongStateOf(positionMs) }
     var anchorFrame by remember { mutableLongStateOf(0L) }
@@ -184,7 +270,10 @@ fun ImmersiveLyricsOverlay(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-            ) { controlsVisible = !controlsVisible },
+            ) {
+                // 点空白：先关配色面板，再切控制区
+                if (showColorPanel) showColorPanel = false else controlsVisible = !controlsVisible
+            },
     ) {
         // ---------- 背景：封面模糊 + 暗色氛围 ----------
         val bgCover = ApiClient.coverUrl(song)
@@ -212,7 +301,11 @@ fun ImmersiveLyricsOverlay(
                 ),
         )
 
-        Row(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 18.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 40.dp, end = 32.dp, top = 20.dp, bottom = 76.dp),
+        ) {
             // ---------- 左栏 ----------
             Column(
                 modifier = Modifier.fillMaxHeight().width(300.dp),
@@ -295,63 +388,119 @@ fun ImmersiveLyricsOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        item { Spacer(Modifier.height(160.dp)) }
+                        item { Spacer(Modifier.height(150.dp)) }
                         items(lines.size) { i ->
                             ImmersiveLyricLine(
                                 line = lines[i],
                                 active = i == lineIndex,
                                 positionProvider = { smoothPos },
+                                colors = preset.colors,
                             )
                         }
-                        item { Spacer(Modifier.height(160.dp)) }
+                        item { Spacer(Modifier.height(150.dp)) }
                     }
                 }
 
+                // 右上：调色板 + 退出
                 if (controlsVisible) {
-                    IconButton(
-                        onClick = onExit,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.35f)),
+                    Row(
+                        modifier = Modifier.align(Alignment.TopEnd),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "退出沉浸歌词", tint = Color.White)
+                        IconButton(
+                            onClick = { showColorPanel = !showColorPanel },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.35f)),
+                        ) {
+                            Icon(Icons.Rounded.Palette, contentDescription = "歌词配色", tint = Color.White)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        IconButton(
+                            onClick = onExit,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.35f)),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "退出沉浸歌词", tint = Color.White)
+                        }
                     }
                 }
-                if (controlsVisible) {
-                    Text(
-                        "点击空白处隐藏控制",
-                        color = Color.White.copy(alpha = 0.45f),
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-                    )
+
+                // 配色面板
+                if (showColorPanel) {
+                    FlowRow(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 52.dp, end = 4.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LyricColorPreset.entries.forEach { option ->
+                            val selected = option == preset
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (selected) Color.White.copy(alpha = 0.22f)
+                                        else Color.White.copy(alpha = 0.06f)
+                                    )
+                                    .clickable {
+                                        preset = option
+                                        saveColorPreset(context, option)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 26.dp, height = 12.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Brush.horizontalGradient(option.colors)),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    option.label,
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.75f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
+
+        // ---------- 底部：光晕频谱条 ----------
+        GlowSpectrumBar(
+            playing = isPlaying,
+            colors = preset.colors,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(64.dp),
+        )
     }
 }
 
 // ============================================================
-//  沉浸歌词行：词级错落 + 彩色渐变推进
+//  沉浸歌词行：彩色渐变逐字推进（无上下错位）
 // ============================================================
-private val IMMERSIVE_GRADIENT = listOf(
-    Color(0xFFFF7BC6), // 粉
-    Color(0xFFB388FF), // 紫
-    Color(0xFF66E6FF), // 青
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ImmersiveLyricLine(
     line: LrcLine,
     active: Boolean,
     positionProvider: () -> Long,
+    colors: List<Color>,
 ) {
     val words = line.words
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
 
-    // 非当前行 / 没有逐字信息：普通小字压暗（只有当前行"活"）
     if (!active || words.isEmpty()) {
         Text(
             text = line.text.ifBlank { "♪" },
@@ -375,13 +524,7 @@ private fun ImmersiveLyricLine(
     val wordLayouts = remember(words) {
         words.map { w -> measurer.measure(AnnotatedString(w.text), style) }
     }
-    // 确定性错落：同一句每次渲染位置一致（不会抖）
-    val offsets = remember(line.text, words.size) {
-        List(words.size) { i ->
-            val h = (line.text.hashCode() * 31 + i * 17)
-            (h % 15) - 7
-        }
-    }
+    val brushColors = remember(colors) { colors }
 
     FlowRow(
         modifier = Modifier
@@ -395,9 +538,7 @@ private fun ImmersiveLyricLine(
             val wDp = with(density) { layout.size.width.toDp() }
             val hDp = with(density) { layout.size.height.toDp() }
             Canvas(
-                modifier = Modifier
-                    .offset(y = offsets[index].dp)
-                    .size(width = wDp, height = hDp),
+                modifier = Modifier.size(width = wDp, height = hDp),
             ) {
                 val pos = positionProvider()
                 val startMs = word.timeMs
@@ -424,7 +565,7 @@ private fun ImmersiveLyricLine(
                             drawText(
                                 layout,
                                 brush = Brush.linearGradient(
-                                    colors = IMMERSIVE_GRADIENT,
+                                    colors = brushColors,
                                     start = Offset(0f, 0f),
                                     end = Offset(w, h),
                                 ),
@@ -435,6 +576,92 @@ private fun ImmersiveLyricLine(
             }
         }
     }
+}
+
+// ============================================================
+//  底部光晕频谱条
+// ============================================================
+//  说明：这里用的是**跟随时间平滑起伏的合成频谱**（不是真实 FFT ——
+//  真实 FFT 需要 Visualizer + 录音权限，且 ExoPlayer 在独立进程里）。
+//  视觉上足够"活"，暂停时整体压低。
+@Composable
+private fun GlowSpectrumBar(
+    playing: Boolean,
+    colors: List<Color>,
+    modifier: Modifier = Modifier,
+) {
+    // 用 floatState 存相位：在 draw 里读取 → 只触发重绘，不重组
+    val phase = remember { mutableFloatStateOf(0f) }
+    val amplitude = remember { mutableFloatStateOf(if (playing) 1f else 0.25f) }
+    LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (last == 0L) last = now
+                phase.floatValue += (now - last) / 1_000_000_000f
+                last = now
+                val target = if (playing) 1f else 0.25f
+                amplitude.floatValue += (target - amplitude.floatValue) * 0.05f
+            }
+        }
+    }
+    Canvas(modifier = modifier) {
+        val n = 56
+        val t = phase.floatValue
+        val amp = amplitude.floatValue
+        val barW = size.width / (n * 1.7f)
+        val gap = (size.width - barW * n) / (n + 1)
+        val maxH = size.height
+        for (i in 0 until n) {
+            // 多正弦叠加 → 有机起伏（不同相位，避免整齐划一）
+            val s1 = 0.5f + 0.5f * sin(t * 2.2f + i * 0.55f)
+            val s2 = 0.5f + 0.5f * sin(t * 3.7f + i * 1.21f + 1.3f)
+            val s3 = 0.5f + 0.5f * sin(t * 1.3f + i * 0.23f + 2.1f)
+            val energy = (0.45f * s1 + 0.35f * s2 + 0.20f * s3)
+            // 低频（左侧）更高，模拟真实频谱形状
+            val tilt = 1f - (i.toFloat() / n) * 0.55f
+            val h = (maxH * (0.10f + 0.90f * energy * amp * tilt)).coerceIn(2f, maxH)
+            val x = gap + i * (barW + gap)
+            val colorIndex = (i.toFloat() / (n - 1) * (colors.size - 1))
+            val c = lerpColor(colors, colorIndex)
+            // 光晕：三层递减透明度的圆角矩形叠出"发光"观感
+            drawRoundRect(
+                color = c.copy(alpha = 0.10f),
+                topLeft = Offset(x - barW * 0.9f, maxH - h - 6f),
+                size = Size(barW * 2.8f, h + 10f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW * 1.4f),
+            )
+            drawRoundRect(
+                color = c.copy(alpha = 0.22f),
+                topLeft = Offset(x - barW * 0.4f, maxH - h - 3f),
+                size = Size(barW * 1.8f, h + 4f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW * 0.9f),
+            )
+            drawRoundRect(
+                color = c.copy(alpha = 0.92f),
+                topLeft = Offset(x, maxH - h),
+                size = Size(barW, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2f),
+            )
+        }
+    }
+}
+
+/** 在色带里按 float 索引插值取色 */
+private fun lerpColor(colors: List<Color>, index: Float): Color {
+    if (colors.isEmpty()) return Color.White
+    if (colors.size == 1) return colors[0]
+    val clamped = index.coerceIn(0f, (colors.size - 1).toFloat())
+    val i = clamped.toInt().coerceAtMost(colors.size - 2)
+    val f = clamped - i
+    val a = colors[i]
+    val b = colors[i + 1]
+    return Color(
+        red = a.red + (b.red - a.red) * f,
+        green = a.green + (b.green - a.green) * f,
+        blue = a.blue + (b.blue - a.blue) * f,
+        alpha = a.alpha + (b.alpha - a.alpha) * f,
+    )
 }
 
 /** 从 Context 里找 Activity（LocalContext 可能是 ContextWrapper） */
