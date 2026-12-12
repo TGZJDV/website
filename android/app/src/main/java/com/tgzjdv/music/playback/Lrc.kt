@@ -90,60 +90,50 @@ object LrcParser {
      * 容差 900ms（逐字与普通 LRC 的行时间经常差几十~几百毫秒）。
      */
     private fun pairTranslation(main: List<LrcLine>, trans: List<LrcLine>): List<LrcLine> {
-        // ⚠️ 必须用「单调双指针」而不是「贪心找最近」：
-        //    译文块经常比原文块少几行（比如少了「编曲/制作人」这类 credit），
-        //    贪心会让译文的第 1 行错配到原文的第 1 行，导致整段译文**整体错开一行**。
-        //    双指针保证配对顺序单调，缺行时跳过对应的一侧。
-        // ⚠️ 网易云的 tlyric 是「逐行镜像原文」的（行数/顺序一致，含 credit 行），
-        //    但它的时间戳来自 plain LRC，和 yrc 转出来的逐字行经常差 >1 秒 ——
-        //    按时间配对会把译文往前错一整行（现象：译文出现在原文上一行后面）。
-        //    所以：**行数接近时按索引一一配对**，只有行数差很多才退回时间配对。
-        val closeCount = kotlin.math.abs(main.size - trans.size) <=
-            maxOf(2, (main.size * 0.2f).toInt())
-        // 行数接近还不够：还要看「逐个对应的时间差是否一致」。
-        //   一致（如整体早 1.5s）→ 说明两段是镜像的，按索引配对最准；
-        //   不一致（如译文少了 credit 行，差值从 -5s 跳到 -0.1s）→ 说明有缺行，退回时间配对。
-        val diffs = main.indices.mapNotNull { i ->
-            trans.getOrNull(i)?.let { main[i].timeMs - it.timeMs }
-        }
-        val consistent = diffs.size >= 2 &&
-            (diffs.max() - diffs.min()) <= 1500L
-        val sameCount = main.size == trans.size
-        val medianDiff = if (diffs.isEmpty()) Long.MAX_VALUE else diffs.sorted()[diffs.size / 2]
-        // 行数完全相同 + 时间差一致 → 镜像（可按索引配，容许整体漂移）；
-        // 行数不同时，只有「整体基本对齐」才按索引配，否则说明有缺行 → 走时间配对。
-        if (sameCount && consistent) {
-            return main.mapIndexed { i, m ->
-                val tr = trans.getOrNull(i)?.text?.trim().orEmpty()
-                if (tr.isEmpty()) m else m.copy(translation = tr)
+        // 用「最小代价单调对齐」代替规则判断：允许缺行、允许整体时间漂移。
+        //   配对代价 = |Δt|（Δt > 3000ms 视为不可配）
+        //   跳行代价 = 1500（两侧各算一次）
+        // 这样既能处理「译文少了 credit 行」，也能处理「译文整体早 1.5s」。
+        val n = main.size
+        val m = trans.size
+        val tol = 3000L
+        val skip = 1500L
+        val inf = Long.MAX_VALUE / 4
+        val dp = Array(n + 1) { LongArray(m + 1) { inf } }
+        dp[0][0] = 0
+        for (i in 0..n) for (j in 0..m) {
+            val cur = dp[i][j]
+            if (cur >= inf) continue
+            if (i < n) dp[i + 1][j] = minOf(dp[i + 1][j], cur + skip)
+            if (j < m) dp[i][j + 1] = minOf(dp[i][j + 1], cur + skip)
+            if (i < n && j < m) {
+                val d = kotlin.math.abs(main[i].timeMs - trans[j].timeMs)
+                if (d <= tol) dp[i + 1][j + 1] = minOf(dp[i + 1][j + 1], cur + d)
             }
         }
-
-        if (closeCount && consistent && kotlin.math.abs(medianDiff) <= 800L) {
-            return main.mapIndexed { i, m ->
-                val tr = trans.getOrNull(i)?.text?.trim().orEmpty()
-                if (tr.isEmpty()) m else m.copy(translation = tr)
+        val out = ArrayList<LrcLine>(n)
+        var i = n
+        var j = m
+        val pairing = HashMap<Int, Int>()
+        while (i > 0 || j > 0) {
+            if (i > 0 && j > 0) {
+                val d = kotlin.math.abs(main[i - 1].timeMs - trans[j - 1].timeMs)
+                if (d <= tol && dp[i][j] == dp[i - 1][j - 1] + d) {
+                    pairing[i - 1] = j - 1
+                    i--; j--; continue
+                }
             }
+            if (i > 0 && dp[i][j] == dp[i - 1][j] + skip) { i--; continue }
+            if (j > 0 && dp[i][j] == dp[i][j - 1] + skip) { j--; continue }
+            if (i > 0) i-- else j--
         }
-
-        val tolerance = 900L
-        val out = ArrayList<LrcLine>(main.size)
-        var j = 0
-        for (m in main) {
-            // 跳过明显比原文早太多的译文行
-            while (j < trans.size && trans[j].timeMs < m.timeMs - tolerance) j++
-            val cand = trans.getOrNull(j)
-            if (cand != null && kotlin.math.abs(cand.timeMs - m.timeMs) <= tolerance) {
-                val tr = cand.text.trim()
-                out.add(if (tr.isEmpty()) m else m.copy(translation = tr))
-                j++
-            } else {
-                out.add(m)
-            }
+        for (k in 0 until n) {
+            val trIdx = pairing[k]
+            val tr = trIdx?.let { trans[it].text.trim() }.orEmpty()
+            out.add(if (tr.isEmpty()) main[k] else main[k].copy(translation = tr))
         }
         return out
     }
-
     /**
      * 合并同一时间戳的「原文行 + 译文行」。
      *

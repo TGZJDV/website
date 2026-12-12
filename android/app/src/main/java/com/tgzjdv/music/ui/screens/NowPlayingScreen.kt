@@ -287,9 +287,55 @@ fun NowPlayingScreen(
      * 逐字卡拉OK + 下方译文（两者共存）。
      */
     fun fuseLyric(word: LyricCandidate, translation: LyricCandidate) {
+        // 翻译候选 = 「原文块 + 空行 + 译文块」，两块来自同一份 plain LRC → **行号一一对应**。
+        // 所以：按块切分 → 块内按行号 zip 出「英文→中文」映射 → 再用英文文本去逐字原文里匹配，
+        // 匹配到就在那行下面插一条**同一时间戳**的中文行。全程不依赖时间戳，幂等且可重跑。
         val blocks = translation.lrc.split(Regex("\\n[ \\t]*\\n")).filter { it.isNotBlank() }
-        val transBlock = (if (blocks.size >= 2) blocks[1] else translation.lrc).trim()
-        val merged = word.lrc.trimEnd() + "\n\n" + transBlock
+        val pairs = HashMap<String, String>()
+        if (blocks.size >= 2) {
+            // 两块来自同一份 plain LRC → **时间戳完全相同**，用它配对最稳（行数可能不同）
+            fun parseBlock(block: String): List<Pair<String, String>> =
+                block.lines().mapNotNull { line ->
+                    val tag = firstLrcTimeTag(line) ?: return@mapNotNull null
+                    val text = stripLrcTags(line)
+                    if (text.isEmpty()) null else tag to text
+                }
+            val zhByTag = HashMap<String, String>()
+            parseBlock(blocks[1]).forEach { (tag, text) -> if (hasCjk(text)) zhByTag[tag] = text }
+            parseBlock(blocks[0]).forEach { (tag, en) ->
+                val zh = zhByTag[tag]
+                if (zh != null && !hasCjk(en)) pairs[en] = zh
+            }
+        }
+        // 兜底：块结构不对（只有一块/行数差很多）→ 按「英文行下一行是中文」扫一遍
+        if (pairs.isEmpty()) {
+            val ls = translation.lrc.lines()
+            var i = 0
+            while (i < ls.size) {
+                val cur = stripLrcTags(ls[i])
+                if (cur.isEmpty() || hasCjk(cur)) { i++; continue }
+                var j = i + 1
+                while (j < ls.size && stripLrcTags(ls[j]).isEmpty()) j++
+                val nxt = ls.getOrNull(j)?.let { stripLrcTags(it) }.orEmpty()
+                if (nxt.isNotEmpty() && hasCjk(nxt)) pairs[cur] = nxt
+                i = if (j > i) j else i + 1
+            }
+        }
+
+        val emitted = HashSet<String>()
+        val sb = StringBuilder()
+        word.lrc.lines().forEach { raw ->
+            if (raw.isBlank()) return@forEach
+            sb.appendLine(raw)
+            val text = stripLrcTags(raw)
+            if (text.isEmpty() || hasCjk(text)) return@forEach   // 原文里已是中文 → 跳过，保证幂等
+            val zh = pairs[text] ?: pairs.entries.firstOrNull { it.key.trim() == text }?.value ?: return@forEach
+            val tag = firstLrcTimeTag(raw) ?: return@forEach
+            val key = "$tag|$zh"
+            if (!emitted.add(key)) return@forEach
+            sb.appendLine("$tag$zh")
+        }
+        val merged = sb.toString().trim()
         val parsed = LyricParseCache.parse("fused:${song.id}:${word.id}:${translation.id}", merged)
         lyricPreview = LyricPreviewState(
             candidateId = "fused-${word.id}",
@@ -302,7 +348,6 @@ fun NowPlayingScreen(
         showLyricSources = false
         scope.launch { runCatching { listState.scrollToItem(0) } }
     }
-
     /** 管理员：把预览的歌词原文保存到服务器 → Toast + 退出预览 + 重拉歌词 */
     fun saveLyricPreview() {
         val preview = lyricPreview ?: return
@@ -921,6 +966,17 @@ internal fun LyricLineItem(
     }
 }
 
+/** 去掉 LRC 时间标签与逐字标签，只留文本 */
+private fun stripLrcTags(raw: String): String =
+    raw.replace(Regex("\\[[^\\]]*\\]"), "").replace(Regex("<[^>]*>"), "").trim()
+
+/** 取一行里的第一个 `[mm:ss.xx]` 时间标签原文 */
+private fun firstLrcTimeTag(raw: String): String? =
+    Regex("\\[\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?\\]").find(raw)?.value
+
+/** 是否含中日韩文字（用来判定「译文行」） */
+private fun hasCjk(text: String): Boolean =
+    Regex("[\\u3040-\\u30ff\\u4e00-\\u9fff]").containsMatchIn(text)
 /**
  * 逐字卡拉OK行（仅当前行使用）。
  *
