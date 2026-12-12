@@ -41,7 +41,7 @@ async function b2Authorize(env: Env): Promise<B2Auth> {
   });
   if (!res.ok) throw new Error(`B2 authorize failed: ${res.status} ${await res.text()}`);
   const j = (await res.json()) as {
-    apiInfo?: { storageApi?: { apiUrl: string } };
+    apiInfo?: { storageApi?: { apiUrl: string; bucketId?: string; bucketName?: string } };
     apiUrl?: string;
     authorizationToken: string;
     accountId: string;
@@ -217,66 +217,44 @@ export async function runBackupBatch(env: Env): Promise<{
   let skipped = 0;
   let failed = 0;
   let error: string | undefined;
+  let prefixIdx = Math.min(state.cursorPrefix, PREFIXES.length - 1);
+  let prefix = PREFIXES[prefixIdx];
 
-  const prefix = PREFIXES[Math.min(state.cursorPrefix, PREFIXES.length - 1)];
-  const page = await s3(env).listPage(prefix, state.cursorToken ?? undefined);
-  const existing = await b2ExistingNames(auth, bucketId, prefix);
+  // 逐前缀扫描：列出该前缀下所有对象，跟 B2 已有文件对比，把「还没备份的」传上去。
+  // 不再依赖游标/start-after（OSS 对 start-after 支持不稳定，之前导致原地打转）。
+  for (; prefixIdx < PREFIXES.length; prefixIdx++) {
+    prefix = PREFIXES[prefixIdx];
+    const page = await s3(env).listPage(prefix);
+    const existing = await b2ExistingNames(auth, bucketId, prefix, 1000);
+    const todo = page.objects.filter((o) => !existing.has(o.key));
+    if (todo.length === 0) continue; // 这个前缀已经全备完，换下一个
 
-  for (const obj of page.objects.slice(0, BATCH_SIZE)) {
-    if (existing.has(obj.key)) {
-      skipped++;
-      continue;
+    for (const obj of todo.slice(0, BATCH_SIZE)) {
+      try {
+        await copyOne(session, env, obj.key, obj.size);
+        copied++;
+      } catch (e) {
+        failed++;
+        error = e instanceof Error ? e.message : String(e);
+        console.error('[backup]', obj.key, error);
+      }
     }
-    try {
-      await copyOne(session, env, obj.key, obj.size);
-      copied++;
-    } catch (e) {
-      failed++;
-      error = e instanceof Error ? e.message : String(e);
-      console.error('[backup]', obj.key, error);
-    }
+    break;
   }
 
-  // 推进游标：本页没处理完就记住「下一个待处理的 key」，否则翻页/换前缀
-  const processed = page.objects.slice(0, BATCH_SIZE);
-  const unprocessed = page.objects.slice(BATCH_SIZE);
-  let nextPrefix = state.cursorPrefix;
-  let nextToken: string | null = state.cursorToken;
-
-  if (unprocessed.length > 0) {
-    // 用列表 token 无法表达「页内偏移」：下一批从这页重新取，但已完成的对象会被 existing 跳过，
-    // 所以这里保持 token 不变即可（幂等、不会漏）。
-    nextToken = state.cursorToken;
-  } else if (page.nextToken) {
-    nextToken = page.nextToken;
-  } else if (state.cursorPrefix + 1 < PREFIXES.length) {
-    nextPrefix = state.cursorPrefix + 1;
-    nextToken = null;
-  } else {
-    nextToken = null;
-  }
-  const finished =
-    nextToken === null && nextPrefix + 1 >= PREFIXES.length && unprocessed.length === 0;
-
-  // 统计总量（按前缀累加，粗略：每批把当前页大小加进 total，靠重置逻辑避免重复）
-  const pageBytes = page.objects.reduce((sum, o) => sum + o.size, 0);
+  const finished = prefixIdx >= PREFIXES.length;
+  const nextPrefix = finished ? 0 : prefixIdx;
   const newState: BackupState = {
     cursorPrefix: nextPrefix,
-    cursorToken: nextToken,
+    cursorToken: null,
     done: state.done + copied,
     failed: state.failed + failed,
     lastRunAt: Math.floor(Date.now() / 1000),
     lastError: error ?? null,
-    totalOssObjects: skipped + copied > 0 ? Math.max(state.totalOssObjects, page.objects.length) : state.totalOssObjects,
-    totalOssBytes: Math.max(state.totalOssBytes, pageBytes),
+    totalOssObjects: state.totalOssObjects,
+    totalOssBytes: state.totalOssBytes,
   };
-  if (finished) {
-    // 一轮结束：游标复位，下一轮重新扫（已备份的会被快速跳过）
-    newState.cursorPrefix = 0;
-    newState.cursorToken = null;
-  }
   await saveState(env, newState);
-
   return { copied, skipped, failed, prefix, finished, error };
 }
 

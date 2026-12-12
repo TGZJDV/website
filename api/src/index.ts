@@ -146,6 +146,7 @@ app.get('/api/admin/storage-stats', authRequired, requireAdmin, async (c) => {
   return c.json({ objects, bytes, gb: +(bytes / 1073741824).toFixed(3) })
 })
 
+
 // 404
 app.notFound((c) => c.json({ error: '接口不存在' }, 404));
 

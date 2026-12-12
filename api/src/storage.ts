@@ -155,7 +155,8 @@ export class S3Storage {
    */
   async listPage(
     prefix: string,
-    continuationToken?: string
+    continuationToken?: string,
+    startAfter?: string
   ): Promise<{
     objects: Array<{ key: string; size: number; etag: string }>;
     nextToken?: string;
@@ -164,16 +165,25 @@ export class S3Storage {
     const dateStamp = amzDate.slice(0, 8);
     const host = this.publicHost;
     const scope = `${dateStamp}/${this.region}/s3/aws4_request`;
+    // ⚠️ 预签名 URL 的 canonical query 必须**包含所有 X-Amz-* 参数**并按 key 排序，
+    //    否则 OSS 会返回 SignatureDoesNotMatch（之前只排了 list 参数，踩过这个坑）。
     const params: Array<[string, string]> = [
       ['list-type', '2'],
       ['max-keys', '1000'],
       ['prefix', prefix],
+      ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+      ['X-Amz-Credential', `${this.env.OSS_ACCESS_KEY}/${scope}`],
+      ['X-Amz-Date', amzDate],
+      ['X-Amz-Expires', '300'],
+      ['X-Amz-SignedHeaders', 'host'],
     ];
     if (continuationToken) params.push(['continuation-token', continuationToken]);
-    const encoded = params
+    if (startAfter) params.push(['start-after', startAfter]);
+    const canonicalQuery = params
       .map(([k, v]) => [encodeURIComponent(k), encodeURIComponent(v)] as [string, string])
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    const canonicalQuery = encoded.map(([k, v]) => `${k}=${v}`).join('&');
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('&');
 
     const canonicalRequest = [
       'GET',
@@ -191,16 +201,7 @@ export class S3Storage {
     ].join('\n');
     const signingKey = await getSignatureKey(this.env.OSS_SECRET_KEY, dateStamp, this.region, 's3');
     const signature = bufToHex(await hmacSha256(signingKey, stringToSign));
-
-    const url =
-      `https://${host}/?${canonicalQuery}` +
-      `&X-Amz-Algorithm=AWS4-HMAC-SHA256` +
-      `&X-Amz-Credential=${encodeURIComponent(`${this.env.OSS_ACCESS_KEY}/${scope}`)}` +
-      `&X-Amz-Date=${amzDate}` +
-      `&X-Amz-Expires=300` +
-      `&X-Amz-SignedHeaders=host` +
-      `&X-Amz-Signature=${signature}`;
-
+    const url = `https://${host}/?${canonicalQuery}&X-Amz-Signature=${signature}`;
     const res = await fetch(url);
     if (!res.ok) throw new Error(`OSS list failed: ${res.status} ${await res.text()}`);
     const xml = await res.text();

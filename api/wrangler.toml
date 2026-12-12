@@ -33,6 +33,9 @@ EMAIL_FROM = "TGZJDV's Music <noreply@tgzjdv.cn>"
 OSS_BUCKET = "music-file-tgzjdv"
 OSS_REGION = "cn-beijing"
 OSS_ENDPOINT = "oss-cn-beijing.aliyuncs.com"
+
+# --- B2 备份目标桶 ---
+B2_BUCKET = "tgzjdvmusicbackup"
 # --- 状态页：每 5 分钟探活一次 ---
 [triggers]
 crons = ["*/5 * * * *"]
