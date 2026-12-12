@@ -216,10 +216,26 @@ fun ImmersiveLyricsOverlay(
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window?.attributes = window.attributes.apply {
-                // 横屏时刘海在左侧，只有画进挖孔区才不会露出底色白条
-                layoutInDisplayCutoutMode =
+                // 横屏时刘海/状态栏在**左侧**，SHORT_EDGES 不够，30+ 用 ALWAYS
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
+        }
+        // 部分 OEM（vivo/OPPO）只认 FLAG_LAYOUT_NO_LIMITS + 传统 systemUiVisibility
+        window?.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+        @Suppress("DEPRECATION")
+        run {
+            view.systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                )
         }
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.systemBarsBehavior =
@@ -228,6 +244,9 @@ fun ImmersiveLyricsOverlay(
 
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            @Suppress("DEPRECATION")
+            run { view.systemUiVisibility = 0 }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && previousCutout != null) {
                 window?.attributes = window.attributes.apply {
                     layoutInDisplayCutoutMode = previousCutout
@@ -295,15 +314,6 @@ fun ImmersiveLyricsOverlay(
                 if (showColorPanel) showColorPanel = false else controlsVisible = !controlsVisible
             },
     ) {
-        // ---------- 背景层：细而晕染开的频谱（真 FFT，藏在内容背后） ----------
-        BackgroundSpectrum(
-            playing = isPlaying,
-            colors = preset.colors,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(170.dp),
-        )
 
         // ---------- 背景：封面模糊 + 暗色氛围 ----------
         val bgCover = ApiClient.coverUrl(song)
@@ -331,10 +341,19 @@ fun ImmersiveLyricsOverlay(
                 ),
         )
 
+        // ---------- 频谱层：放在封面/遮罩之后、内容之前 → 才看得见且不挡控件 ----------
+        BackgroundSpectrum(
+            playing = isPlaying,
+            colors = preset.colors,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(180.dp),
+        )
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 40.dp, end = 32.dp, top = 20.dp, bottom = 76.dp),
+                .padding(start = 40.dp, end = 32.dp, top = 12.dp, bottom = 60.dp),
         ) {
             // ---------- 左栏 ----------
             Column(
@@ -342,7 +361,7 @@ fun ImmersiveLyricsOverlay(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                SongCover(song = song, size = 190.dp, corner = if (isExpressive) 28.dp else 16.dp)
+                SongCover(song = song, size = 140.dp, corner = if (isExpressive) 24.dp else 14.dp)
                 Spacer(Modifier.height(14.dp))
                 Text(
                     song.title,
@@ -383,18 +402,18 @@ fun ImmersiveLyricsOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { PlayerManager.prev() }) {
-                        Icon(Icons.Rounded.SkipPrevious, "上一首", tint = Color.White.copy(alpha = 0.8f))
+                        Icon(Icons.Rounded.SkipPrevious, "上一首", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(26.dp))
                     }
                     IconButton(onClick = { PlayerManager.toggle() }) {
                         Icon(
                             if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             if (isPlaying) "暂停" else "播放",
                             tint = Color.White,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(32.dp),
                         )
                     }
                     IconButton(onClick = { PlayerManager.next() }) {
-                        Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White.copy(alpha = 0.8f))
+                        Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(26.dp))
                     }
                 }
             }
@@ -650,8 +669,8 @@ private fun BackgroundSpectrum(
     // 关键：blur 到很大半径 + 低 alpha，做出"晕染在背景里"的观感
     Canvas(
         modifier = modifier
-            .alpha(0.55f)
-            .blur(28.dp),
+            .alpha(0.85f)
+            .blur(14.dp),
     ) {
         @Suppress("UNUSED_EXPRESSION")
         frame // 读 state → 每帧重绘（但只重绘这一层，不重组）
@@ -664,11 +683,19 @@ private fun BackgroundSpectrum(
             val h = (maxH * (0.04f + 0.96f * v)).coerceAtLeast(1.5f)
             val x = gap + i * (barW + gap)
             val c = lerpColor(colors, i.toFloat() / (n - 1) * (colors.size - 1))
+            // 外层：宽而淡 → 晕染光晕
             drawRoundRect(
-                color = c.copy(alpha = 0.55f),
+                color = c.copy(alpha = 0.30f),
+                topLeft = Offset(x - barW * 0.9f, maxH - h),
+                size = Size(barW * 2.8f, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW * 1.4f),
+            )
+            // 内层：细而实
+            drawRoundRect(
+                color = c.copy(alpha = 0.85f),
                 topLeft = Offset(x, maxH - h),
                 size = Size(barW, h),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW, barW),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW),
             )
         }
         // 向上溶解：频谱顶部渐隐进背景
