@@ -1,6 +1,9 @@
 package com.tgzjdv.music.ui.screens
 
 import android.app.Activity
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.runtime.collectAsState
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
@@ -179,6 +182,8 @@ fun ImmersiveLyricsOverlay(
     val listState = rememberLazyListState()
     var controlsVisible by remember { mutableStateOf(true) }
     val isExpressive = LocalIsExpressive.current
+    // 循环模式来自全局播放状态（沉浸页不直接持有播放器）
+    val playerState by PlayerManager.state.collectAsState()
     val context = LocalContext.current
     val view = LocalView.current
     var preset by remember { mutableStateOf(readColorPreset(context)) }
@@ -199,6 +204,33 @@ fun ImmersiveLyricsOverlay(
     }
     DisposableEffect(Unit) {
         onDispose { AudioSpectrum.setEnabled(false) }
+    }
+
+    // ⚠️ 关键补丁：Activity 的 enableEdgeToEdge()/系统在旋转后会**重新写回**
+    //    LIGHT_STATUS_BAR 等窗口标记，导致我们设的「深色系统栏 + 隐藏系统栏」被覆盖，
+    //    横屏左侧那条白（状态栏窗口，84px）就会一直保留。这里连续抢几轮，稳定为止。
+    LaunchedEffect(Unit) {
+        val activity = context.findActivity() ?: return@LaunchedEffect
+        val window = activity.window ?: return@LaunchedEffect
+        val wic = WindowInsetsControllerCompat(window, window.decorView)
+        repeat(10) {
+            wic.isAppearanceLightStatusBars = false
+            wic.isAppearanceLightNavigationBars = false
+            wic.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            wic.hide(WindowInsetsCompat.Type.systemBars())
+            @Suppress("DEPRECATION")
+            run {
+                window.decorView.systemUiVisibility = (
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    )
+            }
+            kotlinx.coroutines.delay(120)
+        }
     }
 
     // ---- 横屏 + 全屏：锁横屏、隐藏系统栏、允许画进刘海区 ----
@@ -238,12 +270,38 @@ fun ImmersiveLyricsOverlay(
                 )
         }
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        // ⚠️ 白条根因：enableEdgeToEdge() 按浅色主题给系统栏铺了一层浅色遮罩
+        //    （dumpsys 里 vsysui=LIGHT_STATUS_BAR，mAppBounds 左侧被切掉 80px）。
+        //    横屏时状态栏在左侧 → 那条白就是遮罩。这里强制深色外观，遮罩变黑/透明。
+        // 横屏时系统把状态栏放在**左侧**（dumpsys: mAppBounds=Rect(80,0-2400,1080)），
+        // 这块是 SystemUI 画的，App 覆盖不到 → 只能把系统栏颜色直接设成黑色。
+        @Suppress("DEPRECATION")
+        val prevStatusColor = window?.statusBarColor
+        @Suppress("DEPRECATION")
+        val prevNavColor = window?.navigationBarColor
+        @Suppress("DEPRECATION")
+        run {
+            window?.statusBarColor = AndroidColor.BLACK
+            window?.navigationBarColor = AndroidColor.BLACK
+        }
+
+        val prevLightStatus = controller?.isAppearanceLightStatusBars
+        val prevLightNav = controller?.isAppearanceLightNavigationBars
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
         controller?.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
+            @Suppress("DEPRECATION")
+            run {
+                if (prevStatusColor != null) window?.statusBarColor = prevStatusColor
+                if (prevNavColor != null) window?.navigationBarColor = prevNavColor
+            }
+            if (prevLightStatus != null) controller.isAppearanceLightStatusBars = prevLightStatus
+            if (prevLightNav != null) controller.isAppearanceLightNavigationBars = prevLightNav
             window?.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
             @Suppress("DEPRECATION")
             run { view.systemUiVisibility = 0 }
@@ -353,7 +411,7 @@ fun ImmersiveLyricsOverlay(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 40.dp, end = 32.dp, top = 12.dp, bottom = 60.dp),
+                .padding(start = 36.dp, end = 32.dp, top = 6.dp, bottom = 24.dp),
         ) {
             // ---------- 左栏 ----------
             Column(
@@ -361,7 +419,7 @@ fun ImmersiveLyricsOverlay(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                SongCover(song = song, size = 140.dp, corner = if (isExpressive) 24.dp else 14.dp)
+                SongCover(song = song, size = 178.dp, corner = if (isExpressive) 28.dp else 16.dp)
                 Spacer(Modifier.height(14.dp))
                 Text(
                     song.title,
@@ -415,6 +473,24 @@ fun ImmersiveLyricsOverlay(
                     IconButton(onClick = { PlayerManager.next() }) {
                         Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(26.dp))
                     }
+                    // 循环模式：关 → 列表循环 → 单曲循环
+                    val repeatActive = playerState.repeatMode != androidx.media3.common.Player.REPEAT_MODE_OFF
+                    IconButton(onClick = { PlayerManager.cycleRepeatMode() }) {
+                        Icon(
+                            if (playerState.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) {
+                                Icons.Rounded.RepeatOne
+                            } else {
+                                Icons.Rounded.Repeat
+                            },
+                            contentDescription = when (playerState.repeatMode) {
+                                androidx.media3.common.Player.REPEAT_MODE_ONE -> "单曲循环"
+                                androidx.media3.common.Player.REPEAT_MODE_ALL -> "列表循环"
+                                else -> "循环已关闭"
+                            },
+                            tint = if (repeatActive) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.55f),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
 
@@ -439,11 +515,19 @@ fun ImmersiveLyricsOverlay(
                     ) {
                         item { Spacer(Modifier.height(150.dp)) }
                         items(lines.size) { i ->
+                            val lineStart = lines[i].timeMs
+                            val nextStart = lines.getOrNull(i + 1)?.timeMs
+                            val lineEndMs = when {
+                                nextStart != null && nextStart > lineStart -> nextStart
+                                durationMs > lineStart -> durationMs
+                                else -> lineStart + 4_000L
+                            }
                             ImmersiveLyricLine(
                                 line = lines[i],
                                 active = i == lineIndex,
                                 positionProvider = { smoothPos },
                                 colors = preset.colors,
+                                lineEndMs = lineEndMs,
                             )
                         }
                         item { Spacer(Modifier.height(150.dp)) }
@@ -535,6 +619,7 @@ private fun ImmersiveLyricLine(
     active: Boolean,
     positionProvider: () -> Long,
     colors: List<Color>,
+    lineEndMs: Long,
 ) {
     val words = line.words
     val measurer = rememberTextMeasurer()
@@ -581,9 +666,10 @@ private fun ImmersiveLyricLine(
             ) {
                 val pos = positionProvider()
                 val startMs = word.timeMs
-                val endMs = if (index + 1 < words.size) words[index + 1].timeMs else Long.MAX_VALUE
+                // 最后一个词用「行结束时间」当终点，避免一到就 100%（半秒唱完的 bug）
+                val endMs = if (index + 1 < words.size) words[index + 1].timeMs else lineEndMs
                 val fraction = when {
-                    endMs == Long.MAX_VALUE || endMs <= startMs -> if (pos >= startMs) 1f else 0f
+                    endMs <= startMs -> if (pos >= startMs) 1f else 0f
                     else -> ((pos - startMs).toFloat() / (endMs - startMs).toFloat()).coerceIn(0f, 1f)
                 }
                 val into = ((pos - startMs) / 160f).coerceIn(0f, 1f)
@@ -683,31 +769,31 @@ private fun BackgroundSpectrum(
             val h = (maxH * (0.04f + 0.96f * v)).coerceAtLeast(1.5f)
             val x = gap + i * (barW + gap)
             val c = lerpColor(colors, i.toFloat() / (n - 1) * (colors.size - 1))
-            // 外层：宽而淡 → 晕染光晕
+            // 外层：宽而淡 → 晕染光晕（同样竖向渐变）
             drawRoundRect(
-                color = c.copy(alpha = 0.30f),
+                brush = Brush.verticalGradient(
+                    colors = listOf(c.copy(alpha = 0f), c.copy(alpha = 0.26f)),
+                    startY = maxH - h,
+                    endY = maxH,
+                ),
                 topLeft = Offset(x - barW * 0.9f, maxH - h),
                 size = Size(barW * 2.8f, h),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW * 1.4f),
             )
-            // 内层：细而实
+            // 内层：细而实，但竖向渐变（顶部透明 → 底部实）→ 自然溶解，不需要黑色底板
             drawRoundRect(
-                color = c.copy(alpha = 0.85f),
+                brush = Brush.verticalGradient(
+                    colors = listOf(c.copy(alpha = 0f), c.copy(alpha = 0.9f)),
+                    startY = maxH - h,
+                    endY = maxH,
+                ),
                 topLeft = Offset(x, maxH - h),
                 size = Size(barW, h),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW),
             )
         }
-        // 向上溶解：频谱顶部渐隐进背景
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.95f),
-                0.55f to Color.Black.copy(alpha = 0.55f),
-                1f to Color.Transparent,
-            ),
-            topLeft = Offset.Zero,
-            size = Size(size.width, size.height),
-        )
+        // 注意：这里**不能**再画整块黑色渐隐（那会形成一条黑色底板）。
+        // 溶解感由每根条自身的竖向渐变实现（底部实、顶部透明）。
     }
 }
 /** 在色带里按 float 索引插值取色 */

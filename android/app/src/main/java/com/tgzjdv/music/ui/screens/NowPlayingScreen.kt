@@ -125,6 +125,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.tgzjdv.music.ui.ImmersiveUi
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -334,18 +335,41 @@ fun NowPlayingScreen(
         }
     }
 
+    // 沉浸页缓存最后一首歌：切换循环模式时 replaceMediaItem 会让 song 短暂为 null，
+    // 没有兜底就会掉回"没有正在播放"的浅色页 → 白闪
+    var lastSongCache by remember { androidx.compose.runtime.mutableStateOf<com.tgzjdv.music.data.Song?>(null) }
+    androidx.compose.runtime.LaunchedEffect(song) { if (song != null) lastSongCache = song }
+    val immersiveSong = song ?: lastSongCache
+
+    // 沉浸模式：通知 AppNav 把 Scaffold/NavHost 的 insets 清零（否则横屏会被左侧 80px 状态栏 inset 卡住）
+    androidx.compose.runtime.SideEffect { ImmersiveUi.fullscreen = showImmersive }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { ImmersiveUi.fullscreen = false }
+    }
+
     // 沉浸歌词模式：全屏横屏渲染并提前 return（不再组合竖屏页面，省资源）
+    // ⚠️ 只要 showImmersive 为 true 就必须 return —— 绝不能因为 song 短暂为 null
+    //    掉回竖屏页面（竖屏页是浅色主题，会闪一帧白）。没有 song 就铺一层纯黑。
     if (showImmersive) {
-        ImmersiveLyricsOverlay(
-            song = song,
-            lines = displayLines,
-            timed = displayTimed,
-            positionMs = state.positionMs,
-            isPlaying = state.isPlaying,
-            fallbackProgressMs = state.positionMs,
-            durationMs = state.durationMs,
-            onExit = { showImmersive = false },
-        )
+        val s = immersiveSong
+        if (s != null) {
+            ImmersiveLyricsOverlay(
+                song = s,
+                lines = displayLines,
+                timed = displayTimed,
+                positionMs = state.positionMs,
+                isPlaying = state.isPlaying,
+                fallbackProgressMs = state.positionMs,
+                durationMs = state.durationMs,
+                onExit = { showImmersive = false },
+            )
+        } else {
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(androidx.compose.ui.graphics.Color.Black)
+            )
+        }
         return
     }
 
@@ -560,10 +584,20 @@ fun NowPlayingScreen(
                 ) {
                     item { Spacer(Modifier.height(40.dp)) }
                     items(displayLines.size) { i ->
+                        // 最后一个词需要「这一行什么时候结束」才能按比例推进：
+                        // 取下一行的开始时间；最后一行用歌曲总时长兜底（再不行 +4s）
+                        val lineStart = displayLines[i].timeMs
+                        val nextStart = displayLines.getOrNull(i + 1)?.timeMs
+                        val lineEndMs = when {
+                            nextStart != null && nextStart > lineStart -> nextStart
+                            state.durationMs > lineStart -> state.durationMs
+                            else -> lineStart + 4_000L
+                        }
                         LyricLineItem(
                             line = displayLines[i],
                             active = i == lineIndex,
                             positionProvider = { smoothPositionMs },
+                            lineEndMs = lineEndMs,
                         )
                     }
                     // 预览截断提示（歌词可能上千行，只渲染前 500 行）
@@ -804,10 +838,12 @@ internal fun LyricLineItem(
     line: LrcLine,
     active: Boolean,
     positionProvider: () -> Long,
+    /** 这一行的结束时间（= 下一行开始）；用于最后一个词的进度 */
+    lineEndMs: Long,
 ) {
     val verticalPadding = if (active) 4.dp else 3.dp
     if (active && line.words.isNotEmpty() && line.text.isNotEmpty()) {
-        KaraokeWordLine(line = line, positionProvider = positionProvider, verticalPadding = verticalPadding)
+        KaraokeWordLine(line = line, positionProvider = positionProvider, verticalPadding = verticalPadding, lineEndMs = lineEndMs)
     } else {
         Text(
             text = line.text.ifBlank { "♪" },
@@ -841,6 +877,7 @@ private fun KaraokeWordLine(
     /** 播放位置提供者：**只在 draw 阶段调用**，避免每帧读 state 触发整页重组 */
     positionProvider: () -> Long,
     verticalPadding: Dp,
+    lineEndMs: Long,
 ) {
     // 架构说明（1.1.27 重写）：
     // 之前是「整行排版成一份 layout，再用 clipRect 逐词画」——跨行时词的包围盒会把两行都框进去，
@@ -870,9 +907,11 @@ private fun KaraokeWordLine(
             Canvas(modifier = Modifier.padding(vertical = 1.dp).size(width = wDp, height = with(density) { layout.size.height.toDp() })) {
                 val pos = positionProvider()
                 val startMs = word.timeMs
-                val endMs = if (index + 1 < words.size) words[index + 1].timeMs else Long.MAX_VALUE
+                // 最后一个词以前用 Long.MAX_VALUE → 一到就开始就算 100%（半秒就"唱完"）。
+                // 现在用「行结束时间」（下一行开始）当它的结束，按比例推进。
+                val endMs = if (index + 1 < words.size) words[index + 1].timeMs else lineEndMs
                 val fraction = when {
-                    endMs == Long.MAX_VALUE || endMs <= startMs -> if (pos >= startMs) 1f else 0f
+                    endMs <= startMs -> if (pos >= startMs) 1f else 0f
                     else -> ((pos - startMs).toFloat() / (endMs - startMs).toFloat()).coerceIn(0f, 1f)
                 }
                 val into = ((pos - startMs) / 130f).coerceIn(0f, 1f)

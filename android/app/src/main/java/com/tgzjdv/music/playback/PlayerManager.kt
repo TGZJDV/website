@@ -93,12 +93,35 @@ object PlayerManager {
     private fun currentVivoLoopMode(): Int =
         controller?.let { vivoLoopModeOf(it) } ?: VivoWidget.LOOP_LIST
 
-    /** 循环/随机变化后，把新的 LOOP_MODE 写回当前曲目元数据（随身听会回读） */
+    /**
+     * 循环/随机变化后，把新的 LOOP_MODE 写回当前曲目元数据（原子随身听会回读）。
+     *
+     * ⚠️ 血泪教训：`replaceMediaItem` 在播放中会把「当前曲目」短暂替换/重置，
+     *    实测播放位置会瞬间跳到列表第一首 → 播放页整页换成另一首歌（亮色封面）→ 白闪一下。
+     *    所以：
+     *      - **播放中一律不重建条目**，只记录待写入的标记；
+     *      - 暂停时、或下一首切歌时（重建队列/换曲）再补写。
+     *    代价：播放中切循环，vivo 随身听图标要等下一次暂停/切歌才更新 —— 但不会再闪。
+     */
+    private var pendingVivoLoopMode: Int = -1
+
     private fun refreshVivoLoopMode() {
         val c = controller ?: return
-        val item = c.currentMediaItem ?: return
         val target = vivoLoopModeOf(c)
+        val item = c.currentMediaItem ?: return
         if (item.mediaMetadata.extras?.getInt(VivoWidget.META_LOOP_MODE, -1) == target) return
+        // 播放中先存起来，等安全时机再写
+        if (c.isPlaying || c.playbackState == Player.STATE_BUFFERING) {
+            pendingVivoLoopMode = target
+            return
+        }
+        writeVivoLoopMode(item, target)
+        pendingVivoLoopMode = -1
+    }
+
+    /** 真正把 LOOP_MODE 写进当前条目（仅暂停态调用） */
+    private fun writeVivoLoopMode(item: MediaItem, target: Int) {
+        val c = controller ?: return
         val extras = Bundle().apply {
             putAll(item.mediaMetadata.extras ?: Bundle())
             putInt(VivoWidget.META_LOOP_MODE, target)
@@ -109,8 +132,28 @@ object PlayerManager {
         c.replaceMediaItem(c.currentMediaItemIndex, newItem)
     }
 
+    /** 暂停/换曲后补写待处理的循环标记 */
+    private fun flushPendingVivoLoopMode() {
+        val target = pendingVivoLoopMode
+        if (target < 0) return
+        val c = controller ?: return
+        if (c.isPlaying) return
+        val item = c.currentMediaItem ?: return
+        writeVivoLoopMode(item, target)
+        pendingVivoLoopMode = -1
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var ticker: Job? = null
+
+    /**
+     * 最近一次解析成功的曲目。
+     *
+     * 为什么需要：切换循环模式时 [refreshVivoLoopMode] 会 `replaceMediaItem` 重建当前曲目，
+     * 这一瞬间 controller.currentMediaItem 为 null → 若直接把 song 置空，
+     * 播放页会闪一帧"当前没有正在播放的歌曲"（浅色页 = 白闪）。
+     */
+    private var lastSong: Song? = null
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -132,6 +175,11 @@ object PlayerManager {
         /** 队列播到末尾时没有曲目转场事件，用播放状态兜底复位睡眠定时器状态 */
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) SleepTimerStore.onPlaybackEnded()
+            if (playbackState == Player.STATE_READY) flushPendingVivoLoopMode()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying) flushPendingVivoLoopMode()
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = refreshVivoLoopMode()
@@ -286,7 +334,10 @@ object PlayerManager {
             return
         }
         val curItem = c.currentMediaItem
-        val song = curItem?.let { songOf(it) }
+        val parsed = curItem?.let { songOf(it) }
+        if (parsed != null) lastSong = parsed
+        // replaceMediaItem 过程中 curItem/parsed 会短暂为 null：只要队列还在就用缓存兜底，避免 UI 闪空
+        val song = parsed ?: if (c.mediaItemCount > 0) lastSong else null
 
         // 探针：只在「控制器看到的当前曲目」发生变化时记录，用于排查切歌时 UI 显示错歌
         val key = "${c.currentMediaItemIndex}|${curItem?.mediaId}|${song?.id}:${song?.title}"

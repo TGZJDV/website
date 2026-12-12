@@ -86,6 +86,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import com.tgzjdv.music.ui.theme.LocalIsExpressive
 import com.tgzjdv.music.ui.theme.LocalIsDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.ScaffoldDefaults
 
 /** 路由表 */
 object Routes {
@@ -171,21 +174,29 @@ fun AppRoot() {
         }
     }
 
+    // 沉浸歌词：整屏（不受 Scaffold inset 限制），否则横屏左侧 80px 会露出页面底色
+    val immersiveFullscreen = ImmersiveUi.fullscreen
     Scaffold(
-        // M3 Expressive 模式下用 Expressive 调色板的背景色（略偏冷的深蓝黑），其余样式保持原色
-        containerColor = if (navStyle == NavStyle.M3_EXPRESSIVE) {
-            MaterialTheme.colorScheme.background
+        contentWindowInsets = if (immersiveFullscreen) {
+            WindowInsets(0, 0, 0, 0)
         } else {
-            AppPalette.surface
+            ScaffoldDefaults.contentWindowInsets
+        },
+        // M3 Expressive 模式下用 Expressive 调色板的背景色（略偏冷的深蓝黑），其余样式保持原色
+        containerColor = when {
+            // 沉浸歌词：底色用纯黑，任何重组瞬间都不会闪出浅色
+            immersiveFullscreen -> androidx.compose.ui.graphics.Color.Black
+            navStyle == NavStyle.M3_EXPRESSIVE -> MaterialTheme.colorScheme.background
+            else -> AppPalette.surface
         },
         bottomBar = {
             // 经典样式仍走 Scaffold 的 bottomBar（预留空间，行为与改动前一致）
-            if (!hideBars && navStyle == NavStyle.CLASSIC) {
+            if (!hideBars && !immersiveFullscreen && navStyle == NavStyle.CLASSIC) {
                 Column {
                     MiniPlayer(onOpen = { nav.navigate(Routes.PLAY) })
                     BottomNavBar(nav, route)
                 }
-            } else if (!hideBars && navStyle == NavStyle.M3_EXPRESSIVE) {
+            } else if (!hideBars && !immersiveFullscreen && navStyle == NavStyle.M3_EXPRESSIVE) {
                 // M3 Expressive：官方 Expressive 主题下的悬浮药丸底栏（普通材质，无玻璃）
                 Column {
                     MiniPlayer(onOpen = { nav.navigate(Routes.PLAY) })
@@ -235,7 +246,7 @@ fun AppRoot() {
                     NavHost(
                         navController = nav,
                         startDestination = Routes.HOME,
-                        modifier = Modifier.fillMaxSize().padding(padding),
+                        modifier = Modifier.fillMaxSize().padding(if (immersiveFullscreen) PaddingValues(0.dp) else padding),
                         // M3 Expressive：整页「缩放+淡入」切换（参考 InstallerX 的 ScaleNavTransition）；
                         // 其余样式保持系统默认过渡，行为不变。
                         enterTransition = {
