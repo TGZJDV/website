@@ -178,6 +178,21 @@ export function renderStatusPage(): string {
     <div class="row"><span class="name">业务概览</span></div>
     <div id="metrics-row" style="display:flex;flex-wrap:wrap;gap:14px;color:#555"></div>
   </div>
+  <div class="card" id="sub-card">
+    <div class="row">
+      <span class="name">订阅状态通知</span>
+      <button id="sub-btn" style="border:0;border-radius:999px;padding:7px 16px;background:#2563eb;color:#fff;font-size:13px;cursor:pointer">订阅</button>
+    </div>
+    <div id="sub-body" style="display:none;margin-top:6px">
+      <div class="sub" style="margin-bottom:8px">故障或恢复时给你发邮件（不会发广告）</div>
+      <div style="display:flex;gap:8px">
+        <input id="sub-email" type="email" placeholder="you@example.com" autocomplete="email"
+          style="flex:1;min-width:0;padding:9px 12px;border-radius:10px;border:1px solid #d5d8de;background:transparent;color:inherit;font-size:14px">
+        <button id="sub-send" style="border:0;border-radius:10px;padding:9px 16px;background:#2563eb;color:#fff;font-size:14px;cursor:pointer">确定</button>
+      </div>
+    </div>
+    <div id="sub-msg" style="margin-top:8px;font-size:13px;color:#0b8043"></div>
+  </div>
   <div class="foot">自建状态页 · 每 5 分钟探测一次 · 数据来自 Cloudflare Worker + D1</div>
 </div>
 <script>
@@ -229,6 +244,45 @@ fetch('/api/status').then(r => r.json()).then(data => {
 }).catch(function (e) {
   document.getElementById('hint').textContent = '状态数据加载失败：' + e;
 });</script>
+<script>
+(function () {
+  var btn = document.getElementById('sub-btn');
+  var body = document.getElementById('sub-body');
+  var send = document.getElementById('sub-send');
+  var email = document.getElementById('sub-email');
+  var msg = document.getElementById('sub-msg');
+  btn.addEventListener('click', function () {
+    body.style.display = body.style.display === 'none' ? 'block' : 'none';
+    if (body.style.display === 'block') email.focus();
+  });
+  send.addEventListener('click', function () {
+    var v = (email.value || '').trim();
+    if (!v) { msg.textContent = '请输入邮箱'; msg.style.color = '#c5221f'; return; }
+    send.disabled = true; send.textContent = '提交中…';
+    fetch('/api/status/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: v })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        send.disabled = false; send.textContent = '确定';
+        if (res.ok) {
+          msg.style.color = '#0b8043';
+          msg.textContent = res.j.message || '订阅成功';
+          body.style.display = 'none';
+          btn.textContent = '已订阅';
+        } else {
+          msg.style.color = '#c5221f';
+          msg.textContent = (res.j && res.j.error) || '订阅失败';
+        }
+      })
+      .catch(function () {
+        send.disabled = false; send.textContent = '确定';
+        msg.style.color = '#c5221f'; msg.textContent = '网络错误，请稍后再试';
+      });
+  });
+})();
+</script>
 </body>
 </html>`;
 }
@@ -260,11 +314,11 @@ async function maybeAlert(
       const rows = last2.results ?? [];
       const twoFails = rows.length >= 2 && rows.every((x) => x.ok === 0);
       if (twoFails && !wasAlerted) {
-        await notify(env, `【故障】${labelOf(r.key)} 不可用`, `${labelOf(r.key)} 连续 2 次探测失败，请检查。`);
+        await notifyAll(env, `【故障】${labelOf(r.key)} 不可用`, `${labelOf(r.key)} 连续 2 次探测失败，请检查。`);
         await upsertAlert(env, r.key, 1);
       }
     } else if (wasAlerted) {
-      await notify(env, `【恢复】${labelOf(r.key)} 已恢复`, `${labelOf(r.key)} 已恢复正常。`);
+      await notifyAll(env, `【恢复】${labelOf(r.key)} 已恢复`, `${labelOf(r.key)} 已恢复正常。`);
       await upsertAlert(env, r.key, 0);
     }
   }
@@ -322,4 +376,70 @@ export async function buildMetrics(env: Env): Promise<unknown> {
     storageBytes: Number(bytes?.s ?? 0),
     comments: Number(comments?.c ?? 0),
   };
+}
+// ============================================================
+//  状态通知订阅
+// ============================================================
+export async function subscribe(env: Env, email: string): Promise<{ ok: boolean; error?: string }> {
+  const normalized = email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalized)) {
+    return { ok: false, error: '邮箱格式不正确' };
+  }
+  const token = crypto.randomUUID().replace(/-/g, '');
+  await env.DB.prepare(
+    'INSERT INTO status_subscribers (email, token, created_at) VALUES (?, ?, ?) ' +
+      'ON CONFLICT(email) DO UPDATE SET token = excluded.token'
+  )
+    .bind(normalized, token, Math.floor(Date.now() / 1000))
+    .run();
+  return { ok: true };
+}
+
+export async function unsubscribe(env: Env, token: string): Promise<boolean> {
+  if (!token) return false;
+  const res = await env.DB.prepare('DELETE FROM status_subscribers WHERE token = ?')
+    .bind(token)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+/** 通知：管理员 + 订阅者（Resend 单次最多 50 个收件人） */
+async function notifyAll(env: Env, subject: string, text: string): Promise<void> {
+  const apiKey = env.RESEND_API_KEY;
+  if (!apiKey) return;
+  const admins = await env.DB.prepare('SELECT email FROM users WHERE is_admin = 1 LIMIT 10')
+    .all<{ email: string }>()
+    .catch(() => ({ results: [] as Array<{ email: string }> }));
+  const subs = await env.DB.prepare('SELECT email, token FROM status_subscribers LIMIT 300')
+    .all<{ email: string; token: string }>()
+    .catch(() => ({ results: [] as Array<{ email: string; token: string }> }));
+
+  const adminList = (admins.results ?? []).map((r) => r.email).filter(Boolean);
+  const subList = (subs.results ?? []).filter((r) => r.email);
+  const from = env.EMAIL_FROM || 'TGZJDV Music <onboarding@resend.dev>';
+
+  // 先发管理员，再分批发订阅者（每批 40）
+  const batches: string[][] = [];
+  if (adminList.length) batches.push(adminList);
+  for (let i = 0; i < subList.length; i += 40) {
+    batches.push(subList.slice(i, i + 40).map((r) => r.email));
+  }
+
+  for (const to of batches) {
+    if (to.length === 0) continue;
+    const unsubToken = subList.find((r) => to.includes(r.email))?.token;
+    const unsubLink = unsubToken
+      ? `<p style="color:#888;font-size:12px">不想再收到？<a href="https://status.tgzjdv.cn/api/status/unsubscribe?token=${unsubToken}">取消订阅</a></p>`
+      : '';
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from,
+        to,
+        subject,
+        html: `<div style="font:15px/1.7 system-ui,sans-serif"><p>${text}</p>${unsubLink}<p style="color:#888">来自 <a href="https://status.tgzjdv.cn/">status.tgzjdv.cn</a></p></div>`,
+      }),
+    }).catch(() => {});
+  }
 }

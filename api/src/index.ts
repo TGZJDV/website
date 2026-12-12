@@ -20,7 +20,7 @@ import adminRoutes from './routes/admin';
 import importRoutes from './routes/import';
 import downloadRoutes from './routes/download';
 import { hitRateLimit, clientIp } from './ratelimit';
-import { runChecks, buildStatus, renderStatusPage, buildMetrics } from './status';
+import { runChecks, buildStatus, renderStatusPage, buildMetrics, subscribe, unsubscribe } from './status';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -137,6 +137,28 @@ app.get('/status', (c) =>
   c.html(renderStatusPage(), 200, { 'Cache-Control': 'public, max-age=120' })
 )
 
+// 状态通知订阅 / 取消订阅
+app.post('/api/status/subscribe', async (c) => {
+  const body = await c.req.json().catch(() => ({}))
+  const email = String((body as { email?: string }).email || '')
+  // 每人每小时最多 5 次（防刷邮件额度）
+  const limit = await hitRateLimit(c.env, `ip:${clientIp(c)}:subscribe`, 5, 3600)
+  if (!limit.allowed) return c.json({ error: '操作过于频繁，请稍后再试' }, 429)
+  const res = await subscribe(c.env, email)
+  if (!res.ok) return c.json({ error: res.error || '订阅失败' }, 400)
+  return c.json({ success: true, message: '订阅成功，故障时会邮件通知你' })
+})
+
+app.get('/api/status/unsubscribe', async (c) => {
+  const ok = await unsubscribe(c.env, String(c.req.query('token') || ''))
+  return c.html(
+    `<html lang="zh-CN"><meta charset="utf-8"><body style="font:16px/1.8 system-ui,sans-serif;padding:48px;text-align:center">` +
+      (ok
+        ? '<h2>已取消订阅</h2><p style="color:#666">你不会再收到状态通知。</p>'
+        : '<h2>链接无效</h2><p style="color:#666">可能已经取消过，或链接不完整。</p>') +
+      '<p><a href="https://status.tgzjdv.cn/">返回状态页</a></p></body></html>'
+  )
+})
 // 首页也给状态页（当访问 status.tgzjdv.cn 根路径时）
 app.get('/', (c) =>
   c.html(renderStatusPage(), 200, { 'Cache-Control': 'public, max-age=120' })
