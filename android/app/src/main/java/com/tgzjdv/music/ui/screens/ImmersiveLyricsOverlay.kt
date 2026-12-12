@@ -1,6 +1,8 @@
 package com.tgzjdv.music.ui.screens
 
 import android.app.Activity
+import com.tgzjdv.music.data.LyricsPrefs
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.runtime.collectAsState
@@ -129,6 +131,12 @@ enum class LyricColorPreset(val label: String, val colors: List<Color>) {
     GOLD(
         "流光金",
         listOf(Color(0xFFFFF176), Color(0xFFFFC107), Color(0xFFFF9800)),
+    ),
+
+    /** 跟随封面动态取色（实际颜色运行时用 k-means 从封面算，这里只是兜底） */
+    COVER(
+        "封面取色",
+        listOf(Color(0xFFFF7BC6), Color(0xFFB388FF), Color(0xFF66E6FF)),
     );
 
     companion object {
@@ -375,6 +383,16 @@ fun ImmersiveLyricsOverlay(
 
         // ---------- 背景：封面模糊 + 暗色氛围 ----------
         val bgCover = ApiClient.coverUrl(song)
+        var coverColors by remember { mutableStateOf<List<Color>>(emptyList()) }
+        LaunchedEffect(bgCover) {
+            if (!bgCover.isNullOrBlank()) coverColors = extractCoverColors(context, bgCover)
+        }
+        // 「封面取色」这一档：用从封面 k-means 出来的颜色做歌词渐变
+        val lyricColors = if (preset == LyricColorPreset.COVER && coverColors.size >= 2) {
+            coverColors
+        } else {
+            preset.colors
+        }
         if (bgCover != null) {
             AsyncImage(
                 model = bgCover,
@@ -402,7 +420,7 @@ fun ImmersiveLyricsOverlay(
         // ---------- 频谱层：放在封面/遮罩之后、内容之前 → 才看得见且不挡控件 ----------
         BackgroundSpectrum(
             playing = isPlaying,
-            colors = preset.colors,
+            colors = lyricColors,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -454,6 +472,22 @@ fun ImmersiveLyricsOverlay(
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                // 进度条下方的时间（当前 / 总时长）
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        formatClock(pos),
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Text(
+                        formatClock(total),
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -526,7 +560,7 @@ fun ImmersiveLyricsOverlay(
                                 line = lines[i],
                                 active = i == lineIndex,
                                 positionProvider = { smoothPos },
-                                colors = preset.colors,
+                                colors = lyricColors,
                                 lineEndMs = lineEndMs,
                             )
                         }
@@ -534,11 +568,12 @@ fun ImmersiveLyricsOverlay(
                     }
                 }
 
-                // 右上：调色板 + 退出
+                // 右上：垂直排列（调色板 / 译文开关 / 关闭）
                 if (controlsVisible) {
-                    Row(
+                    Column(
                         modifier = Modifier.align(Alignment.TopEnd),
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         IconButton(
                             onClick = { showColorPanel = !showColorPanel },
@@ -548,7 +583,22 @@ fun ImmersiveLyricsOverlay(
                         ) {
                             Icon(Icons.Rounded.Palette, contentDescription = "歌词配色", tint = Color.White)
                         }
-                        Spacer(Modifier.width(8.dp))
+                        IconButton(
+                            onClick = { LyricsPrefs.toggleTranslation() },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.35f)),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Translate,
+                                contentDescription = if (LyricsPrefs.showTranslation) "隐藏译文" else "显示译文",
+                                tint = if (LyricsPrefs.showTranslation) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = 0.6f)
+                                },
+                            )
+                        }
                         IconButton(
                             onClick = onExit,
                             modifier = Modifier
@@ -565,7 +615,7 @@ fun ImmersiveLyricsOverlay(
                     FlowRow(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 52.dp, end = 4.dp)
+                            .padding(top = 168.dp, end = 4.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color.Black.copy(alpha = 0.62f))
                             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -625,7 +675,11 @@ private fun ImmersiveLyricLine(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
 
+    // 译文：翻译歌词已合并进 line.translation；开关 LyricsPrefs 对沉浸页同样生效
+    val translation = line.translation?.takeIf { LyricsPrefs.showTranslation && it.isNotBlank() }
+
     if (!active || words.isEmpty()) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         Text(
             text = line.text.ifBlank { "♪" },
             color = if (active) Color.White else Color.White.copy(alpha = 0.30f),
@@ -641,6 +695,18 @@ private fun ImmersiveLyricLine(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = if (active) 10.dp else 5.dp),
         )
+        if (translation != null) {
+            Text(
+                text = translation,
+                color = Color.White.copy(alpha = if (active) 0.8f else 0.35f),
+                style = if (active) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+        }
+        }
         return
     }
 
@@ -650,6 +716,7 @@ private fun ImmersiveLyricLine(
     }
     val brushColors = remember(colors) { colors }
 
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -700,6 +767,18 @@ private fun ImmersiveLyricLine(
                 }
             }
         }
+    }
+    if (translation != null) {
+        Text(
+            text = translation,
+            color = Color.White.copy(alpha = 0.8f),
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+        )
+    }
     }
 }
 
@@ -822,3 +901,60 @@ private fun Context.findActivity(): Activity? {
     }
     return null
 }
+/** 毫秒 → m:ss */
+private fun formatClock(ms: Long): String {
+    val sec = (ms / 1000).coerceAtLeast(0)
+    return "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
+}
+
+/**
+ * 从封面图里取主色调（简易 k-means，3 个簇），用于「封面取色」配色。
+ * 失败返回空列表（调用方回退到默认配色）。
+ */
+private suspend fun extractCoverColors(context: Context, url: String): List<Color> = runCatching {
+    // 直接拉封面字节并解码（比走 Coil 的 Drawable 转换简单可靠），IO 线程执行
+    val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            val bytes = conn.inputStream.use { it.readBytes() }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    } ?: return@runCatching emptyList<Color>()
+
+    data class P(val r: Int, val g: Int, val b: Int)
+    val pts = ArrayList<P>(800)
+    for (y in 0 until bmp.height step 2) {
+        for (x in 0 until bmp.width step 2) {
+            val c = bmp.getPixel(x, y)
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            val lum = (r * 299 + g * 587 + b * 114) / 1000
+            if (lum in 40..230) pts.add(P(r, g, b))
+        }
+    }
+    if (pts.size < 24) return@runCatching emptyList<Color>()
+
+    var centers = listOf(pts[0], pts[pts.size / 2], pts[pts.size - 1])
+    repeat(6) {
+        val buckets = Array(3) { ArrayList<P>() }
+        for (p in pts) {
+            var best = 0
+            var bestD = Int.MAX_VALUE
+            centers.forEachIndexed { i, s ->
+                val d = (p.r - s.r) * (p.r - s.r) + (p.g - s.g) * (p.g - s.g) + (p.b - s.b) * (p.b - s.b)
+                if (d < bestD) { bestD = d; best = i }
+            }
+            buckets[best].add(p)
+        }
+        centers = buckets.mapIndexed { i, bucket ->
+            if (bucket.isEmpty()) centers[i]
+            else P(bucket.sumOf { it.r } / bucket.size, bucket.sumOf { it.g } / bucket.size, bucket.sumOf { it.b } / bucket.size)
+        }
+    }
+    // 按「更亮更彩」排序，保证渐变的层次
+    centers.sortedByDescending { (it.r * 299 + it.g * 587 + it.b * 114) / 1000 }
+        .map { Color(it.r, it.g, it.b) }
+}.getOrElse { emptyList() }

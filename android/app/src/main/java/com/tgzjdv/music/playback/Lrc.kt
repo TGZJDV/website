@@ -14,6 +14,14 @@ data class LrcLine(
     val timeMs: Long,
     val text: String,
     val words: List<LrcWord> = emptyList(),
+    /**
+     * 译文（可选）。
+     *
+     * 来源：翻译歌词是「原文 LRC + 空行 + 翻译 LRC」两段拼起来的，
+     * 解析后会出现**同一时间戳的两行**。解析时把它们合并成「原文 + translation」，
+     * 这样既能逐字卡拉OK（原文），又能同时显示译文。
+     */
+    val translation: String? = null,
 )
 
 /**
@@ -50,9 +58,46 @@ object LrcParser {
             }
         }
 
-        return if (timed.isNotEmpty()) timed.sortedBy { it.timeMs } else plain
+        return if (timed.isNotEmpty()) mergeTranslations(timed.sortedBy { it.timeMs }) else plain
     }
 
+    /**
+     * 合并同一时间戳的「原文行 + 译文行」。
+     *
+     * 翻译歌词候选的后端格式是「原文 LRC + 空行 + 翻译 LRC」，
+     * 两段的时间戳通常一致；合并后：
+     *   - 主行 = 有逐字标签的那行（否则取更长的）；
+     *   - 其余行拼成 [LrcLine.translation]。
+     * 这样带翻译（无逐字）和逐字（无翻译）两种歌词可以共存。
+     */
+    private fun mergeTranslations(lines: List<LrcLine>): List<LrcLine> {
+        if (lines.size < 2) return lines
+        val out = ArrayList<LrcLine>(lines.size)
+        var i = 0
+        while (i < lines.size) {
+            val cur = lines[i]
+            var j = i + 1
+            val same = ArrayList<LrcLine>()
+            while (j < lines.size && lines[j].timeMs == cur.timeMs) {
+                same.add(lines[j]); j++
+            }
+            if (same.isEmpty()) {
+                out.add(cur)
+            } else {
+                val group = ArrayList<LrcLine>(same.size + 1).apply { add(cur); addAll(same) }
+                val main = group.maxByOrNull { (if (it.words.isNotEmpty()) 10_000 else 0) + it.text.length }
+                    ?: cur
+                val translation = group
+                    .filter { it !== main }
+                    .mapNotNull { it.text.trim().ifEmpty { null } }
+                    .joinToString("\n")
+                    .ifEmpty { null }
+                out.add(main.copy(translation = translation))
+            }
+            i = j
+        }
+        return out
+    }
     /** 当前应高亮的行索引（无匹配返回 -1） */
     fun currentIndex(lines: List<LrcLine>, positionMs: Long): Int {
         if (lines.isEmpty() || lines[0].timeMs < 0) return -1

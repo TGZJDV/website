@@ -9,6 +9,7 @@ import com.tgzjdv.music.data.ApiClient
 import com.tgzjdv.music.data.BackgroundStore
 import com.tgzjdv.music.data.TokenStore
 import com.tgzjdv.music.data.UapiKeyStore
+import com.tgzjdv.music.data.LyricsPrefs
 import com.tgzjdv.music.ui.theme.GlassTuningStore
 import com.tgzjdv.music.ui.theme.NavStyleStore
 import com.tgzjdv.music.ui.theme.ThemeModeStore
@@ -36,6 +37,8 @@ class FamousMusicApp : Application(), ImageLoaderFactory {
         // 自定义背景（本地相册 / UAPI 随机图片）与 UAPI 密钥
         BackgroundStore.init(this)
         UapiKeyStore.init(this)
+        // 歌词译文开关（竖屏播放页与横屏沉浸页共用）
+        LyricsPrefs.init(this)
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
@@ -47,11 +50,16 @@ class FamousMusicApp : Application(), ImageLoaderFactory {
         }
         .diskCache {
             DiskCache.Builder()
-                .directory(File(cacheDir, "image_cache"))
-                // 磁盘封面缓存 128MB：切页/重启后还能秒出封面
-                .maxSizeBytes(128L * 1024 * 1024)
+                // ⚠️ 用 filesDir 而不是 cacheDir：cacheDir 会被系统「清理缓存」清掉，
+                //     filesDir 只有卸载才会没 → 封面真正做到**持久缓存**
+                .directory(File(filesDir, "image_cache"))
+                // 512MB：歌单多的时候封面也不会被挤掉
+                .maxSizeBytes(512L * 1024 * 1024)
                 .build()
         }
+        // 封面是 OSS 签名 URL，响应头多为 private/no-store；
+        // 默认策略会把它们排除在磁盘缓存之外 → 关掉缓存头限制，按 URL 缓存
+        .respectCacheHeaders(false)
         .crossfade(120)
         .build()
 }

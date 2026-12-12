@@ -1,6 +1,8 @@
 package com.tgzjdv.music.ui.screens
 
 import android.widget.Toast
+import com.tgzjdv.music.data.LyricsPrefs
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -492,6 +494,16 @@ fun NowPlayingScreen(
                     tint = if (sleepTimer.active || showSleepPanel) MaterialTheme.colorScheme.primary else if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant else AppPalette.muted,
                 )
             }
+            // 译文开关（原文 + 译文共存）
+            IconButton(onClick = { LyricsPrefs.toggleTranslation() }) {
+                Icon(
+                    Icons.Rounded.Translate,
+                    contentDescription = if (LyricsPrefs.showTranslation) "隐藏译文" else "显示译文",
+                    tint = if (LyricsPrefs.showTranslation) MaterialTheme.colorScheme.primary
+                    else if (LocalIsExpressive.current) MaterialTheme.colorScheme.onSurfaceVariant
+                    else AppPalette.muted,
+                )
+            }
             // 沉浸歌词（横屏）：全屏大字歌词 + 逐字卡拉OK
             IconButton(onClick = { showImmersive = true }) {
                 Icon(
@@ -842,21 +854,45 @@ internal fun LyricLineItem(
     lineEndMs: Long,
 ) {
     val verticalPadding = if (active) 4.dp else 3.dp
-    if (active && line.words.isNotEmpty() && line.text.isNotEmpty()) {
-        KaraokeWordLine(line = line, positionProvider = positionProvider, verticalPadding = verticalPadding, lineEndMs = lineEndMs)
-    } else {
-        Text(
-            text = line.text.ifBlank { "♪" },
-            color = if (active) AppPalette.text else AppPalette.muted.copy(alpha = 0.55f),
-            style = if (active) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = verticalPadding, horizontal = 8.dp),
-        )
+    // 译文：翻译歌词解析后被合并进 LrcLine.translation，开关在 LyricsPrefs
+    val translation = line.translation?.takeIf { LyricsPrefs.showTranslation && it.isNotBlank() }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (active && line.words.isNotEmpty() && line.text.isNotEmpty()) {
+            KaraokeWordLine(
+                line = line,
+                positionProvider = positionProvider,
+                verticalPadding = verticalPadding,
+                lineEndMs = lineEndMs,
+            )
+        } else {
+            Text(
+                text = line.text.ifBlank { "♪" },
+                color = if (active) AppPalette.text else AppPalette.muted.copy(alpha = 0.55f),
+                style = if (active) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = verticalPadding, horizontal = 8.dp),
+            )
+        }
+        if (translation != null) {
+            Text(
+                text = translation,
+                color = AppPalette.muted.copy(alpha = if (active) 0.85f else 0.5f),
+                style = if (active) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp)
+                    .padding(bottom = if (active) 3.dp else 1.dp),
+            )
+        }
     }
 }
 
