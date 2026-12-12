@@ -121,6 +121,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -809,116 +811,58 @@ private fun LyricLineItem(
 @Composable
 private fun KaraokeWordLine(
     line: LrcLine,
-    /** 播放位置**提供者**：必须在 draw 阶段调用，避免每帧读 state 触发整页重组 */
+    /** 播放位置提供者：**只在 draw 阶段调用**，避免每帧读 state 触发整页重组 */
     positionProvider: () -> Long,
     verticalPadding: Dp,
 ) {
-    val plain = remember(line.words) { line.words.joinToString("") { it.text } }
-    val style = MaterialTheme.typography.titleMedium.copy(
-        fontWeight = FontWeight.Bold,
-        textAlign = TextAlign.Center,
-    )
+    // 架构说明（1.1.27 重写）：
+    // 之前是「整行排版成一份 layout，再用 clipRect 逐词画」——跨行时词的包围盒会把两行都框进去，
+    // 结果同一段文字被放大画两遍（截图里第二行明显比第一行大、蓝色还压在 M 上）。
+    // 现在改成：**每个词各自一个 Canvas**，由 FlowRow 负责换行与居中。
+    //   ① 词不会被拆到两行 ② 每个词只需处理自己的矩形 ③ 居中由 FlowRow 负责
+    val style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
-    // 必须给 measure 传最大宽度，否则长句按「单行自然宽度」排版会超出屏幕
-    val density = LocalDensity.current
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val maxTextWidthPx = with(density) { (screenWidthDp.dp - 56.dp).roundToPx() }.coerceAtLeast(64)
-    val layout = remember(plain, style, maxTextWidthPx) {
-        measurer.measure(
-            text = AnnotatedString(plain),
-            style = style,
-            maxLines = 2,
-            overflow = TextOverflow.Clip,
-            softWrap = true,
-            constraints = Constraints(maxWidth = maxTextWidthPx),
-        )
+    val wordLayouts = remember(line.words, style) {
+        line.words.map { w -> measurer.measure(text = AnnotatedString(w.text), style = style) }
     }
-
+    val density = LocalDensity.current
     val baseColor = AppPalette.text
     val sungColor = MaterialTheme.colorScheme.primary
+    val words = line.words
 
-    // (起始字符, 结束字符, 起始毫秒, 结束毫秒)
-    val wordRanges = remember(line.words) {
-        var offset = 0
-        line.words.mapIndexed { index, w ->
-            val startChar = offset
-            offset += w.text.length
-            val endMs = if (index + 1 < line.words.size) line.words[index + 1].timeMs else Long.MAX_VALUE
-            WordRange(startChar, offset, w.timeMs, endMs)
-        }
-    }
-
-    val heightDp = with(LocalDensity.current) { layout.size.height.toDp() }
-    Canvas(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .height(heightDp + verticalPadding * 2)
             .padding(vertical = verticalPadding, horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Center,
     ) {
-        // ⚠️ 位置在这里读（draw 阶段）：状态变化只触发重绘，不触发重组
-        val pos = positionProvider()
-        val textLen = layout.layoutInput.text.length
-
-        var activeIndex = -1
-        wordRanges.forEachIndexed { index, r ->
-            if (pos >= r.startMs) activeIndex = index
-        }
-
-        val dx = ((size.width - layout.size.width) / 2f).coerceAtLeast(0f)
-        translate(dx, 0f) {
-            wordRanges.forEachIndexed { index, r ->
-                if (r.startChar >= textLen) return@forEachIndexed
-                val endChar = r.endChar.coerceAtMost(textLen)
-                if (endChar <= r.startChar) return@forEachIndexed
-                val wordLen = (endChar - r.startChar).toFloat()
-
-                // 词内进度 0..1
+        words.forEachIndexed { index, word ->
+            val layout = wordLayouts[index]
+            val wDp = with(density) { layout.size.width.toDp() }
+            Canvas(modifier = Modifier.padding(vertical = 1.dp).size(width = wDp, height = with(density) { layout.size.height.toDp() })) {
+                val pos = positionProvider()
+                val startMs = word.timeMs
+                val endMs = if (index + 1 < words.size) words[index + 1].timeMs else Long.MAX_VALUE
                 val fraction = when {
-                    index < activeIndex -> 1f
-                    index > activeIndex -> 0f
-                    else -> if (r.endMs == Long.MAX_VALUE || r.endMs <= r.startMs) {
-                        1f
-                    } else {
-                        ((pos - r.startMs).toFloat() / (r.endMs - r.startMs).toFloat()).coerceIn(0f, 1f)
-                    }
+                    endMs == Long.MAX_VALUE || endMs <= startMs -> if (pos >= startMs) 1f else 0f
+                    else -> ((pos - startMs).toFloat() / (endMs - startMs).toFloat()).coerceIn(0f, 1f)
                 }
-
-                val firstBox = layout.getBoundingBox(r.startChar)
-                val lastBox = layout.getBoundingBox(endChar - 1)
-                val sameLine = kotlin.math.abs(firstBox.top - lastBox.top) < 1f
-
-                // 解析式 q 弹：进入当前词时用 easeOutBack 弹出（带回弹），离开时 easeOutCubic 回落。
-                // 全部在 draw 里算 → 每帧都会变，天然平滑，且不需要 Animatable / 重组。
-                val into = ((pos - r.startMs) / 130f).coerceIn(0f, 1f)
-                val leave = if (r.endMs == Long.MAX_VALUE) 0f else ((pos - r.endMs) / 170f).coerceIn(0f, 1f)
+                val into = ((pos - startMs) / 130f).coerceIn(0f, 1f)
+                val leave = if (endMs == Long.MAX_VALUE) 0f else ((pos - endMs) / 170f).coerceIn(0f, 1f)
                 val pop = easeOutBack(into) * (1f - easeOutCubic(leave))
-                val targetScale = if (sameLine) 1f + 0.12f * pop else 1f
+                val scale = 1f + 0.12f * pop
 
-                val left = firstBox.left
-                val right = lastBox.right
-                val top = minOf(firstBox.top, lastBox.top)
-                val bottom = maxOf(firstBox.bottom, lastBox.bottom)
-                val cx = (left + right) / 2f
-                val cy = (top + bottom) / 2f
-
+                val w = size.width
+                val h = size.height
                 withTransform({
-                    if (targetScale != 1f) {
-                        translate(cx, cy)
-                        scale(targetScale, targetScale, pivot = Offset.Zero)
-                        translate(-cx, -cy)
-                    }
+                    translate(w / 2f, h / 2f)
+                    scale(scale, scale, pivot = Offset.Zero)
+                    translate(-w / 2f, -h / 2f)
                 }) {
-                    clipRect(left, top, right, bottom) {
-                        drawText(layout, color = baseColor)
-                    }
-                    // 主色逐字推进：折行时每个字只在自己那一行内裁剪，不会跨行错位
-                    val sungChars = fraction * wordLen
-                    for (ci in r.startChar until endChar) {
-                        val local = (sungChars - (ci - r.startChar)).coerceIn(0f, 1f)
-                        if (local <= 0f) continue
-                        val box = layout.getBoundingBox(ci)
-                        val clipRight = box.left + (box.right - box.left) * local
-                        clipRect(box.left, box.top, clipRight, box.bottom) {
+                    drawText(layout, color = baseColor)
+                    if (fraction > 0f) {
+                        clipRect(0f, 0f, w * fraction, h) {
                             drawText(layout, color = sungColor)
                         }
                     }
@@ -927,7 +871,6 @@ private fun KaraokeWordLine(
         }
     }
 }
-
 /** easeOutBack：先冲过头再回弹（q 弹的关键） */
 private fun easeOutBack(t: Float): Float {
     if (t <= 0f) return 0f
