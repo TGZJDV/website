@@ -20,7 +20,10 @@ import adminRoutes from './routes/admin';
 import importRoutes from './routes/import';
 import downloadRoutes from './routes/download';
 import { hitRateLimit, clientIp } from './ratelimit';
+import { authRequired, requireAdmin } from './auth';
+import { s3 } from './storage';
 import { runChecks, buildStatus, renderStatusPage, buildMetrics, subscribe, unsubscribe } from './status';
+import { runBackupBatch, backupOverview } from './backup';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -113,6 +116,36 @@ app.route('/api/admin', adminRoutes);
 app.route('/api/admin/import', importRoutes);
 app.route('/api/download', downloadRoutes);
 
+// ---------- 备份（OSS → B2 增量） ----------
+// 手动触发一批（管理员）
+app.post('/api/admin/backup/run', authRequired, requireAdmin, async (c) => {
+  const r = await runBackupBatch(c.env)
+  return c.json({ success: true, ...r })
+})
+
+// 备份概览
+app.get('/api/admin/backup/status', authRequired, requireAdmin, async (c) => {
+  return c.json(await backupOverview(c.env))
+})
+
+// OSS 用量统计（给状态页/备份决策用）
+app.get('/api/admin/storage-stats', authRequired, requireAdmin, async (c) => {
+  const store = s3(c.env)
+  let objects = 0
+  let bytes = 0
+  for (const prefix of ['songs/', 'covers/', 'lyrics/']) {
+    let token: string | undefined
+    for (let page = 0; page < 30; page++) {
+      const res = await store.listPage(prefix, token)
+      objects += res.objects.length
+      bytes += res.objects.reduce((sum, o) => sum + o.size, 0)
+      if (!res.nextToken) break
+      token = res.nextToken
+    }
+  }
+  return c.json({ objects, bytes, gb: +(bytes / 1073741824).toFixed(3) })
+})
+
 // 404
 app.notFound((c) => c.json({ error: '接口不存在' }, 404));
 
@@ -169,5 +202,9 @@ export default {
   // cron：每 5 分钟探活一次（见 wrangler.toml [triggers]）
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runChecks(env))
+    // 每 5 分钟推进一批备份（B2 未配置时内部会抛错，忽略即可）
+    ctx.waitUntil(runBackupBatch(env).catch((e) => {
+      console.error('[backup] batch failed:', e instanceof Error ? e.message : e)
+    }))
   },
 }

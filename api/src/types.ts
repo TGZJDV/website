@@ -11,6 +11,11 @@ export type Env = {
   OSS_BUCKET: string; // 桶名（Private）
   OSS_REGION?: string; // 区域，如 cn-hangzhou
   OSS_ENDPOINT: string; // 外网 Endpoint，如 oss-cn-hangzhou.aliyuncs.com
+
+  // --- Backblaze B2（备份目标；wrangler secret put 配置）---
+  B2_KEY_ID?: string;
+  B2_APP_KEY?: string;
+  B2_BUCKET?: string;
 };
 
 // 用户

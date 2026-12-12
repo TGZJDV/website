@@ -149,6 +149,80 @@ export class S3Storage {
     return `https://${host}/${key}?${canonicalQuery}&X-Amz-Signature=${signature}`;
   }
 
+  /**
+   * 列出对象（S3 ListObjectsV2），返回一页。
+   * 用于备份：拿到 key / size / etag。
+   */
+  async listPage(
+    prefix: string,
+    continuationToken?: string
+  ): Promise<{
+    objects: Array<{ key: string; size: number; etag: string }>;
+    nextToken?: string;
+  }> {
+    const amzDate = amzDateOf(new Date());
+    const dateStamp = amzDate.slice(0, 8);
+    const host = this.publicHost;
+    const scope = `${dateStamp}/${this.region}/s3/aws4_request`;
+    const params: Array<[string, string]> = [
+      ['list-type', '2'],
+      ['max-keys', '1000'],
+      ['prefix', prefix],
+    ];
+    if (continuationToken) params.push(['continuation-token', continuationToken]);
+    const encoded = params
+      .map(([k, v]) => [encodeURIComponent(k), encodeURIComponent(v)] as [string, string])
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const canonicalQuery = encoded.map(([k, v]) => `${k}=${v}`).join('&');
+
+    const canonicalRequest = [
+      'GET',
+      '/',
+      canonicalQuery,
+      `host:${host}\n`,
+      'host',
+      'UNSIGNED-PAYLOAD',
+    ].join('\n');
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      scope,
+      await sha256Hex(canonicalRequest),
+    ].join('\n');
+    const signingKey = await getSignatureKey(this.env.OSS_SECRET_KEY, dateStamp, this.region, 's3');
+    const signature = bufToHex(await hmacSha256(signingKey, stringToSign));
+
+    const url =
+      `https://${host}/?${canonicalQuery}` +
+      `&X-Amz-Algorithm=AWS4-HMAC-SHA256` +
+      `&X-Amz-Credential=${encodeURIComponent(`${this.env.OSS_ACCESS_KEY}/${scope}`)}` +
+      `&X-Amz-Date=${amzDate}` +
+      `&X-Amz-Expires=300` +
+      `&X-Amz-SignedHeaders=host` +
+      `&X-Amz-Signature=${signature}`;
+
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`OSS list failed: ${res.status} ${await res.text()}`);
+    const xml = await res.text();
+
+    const objects: Array<{ key: string; size: number; etag: string }> = [];
+    const contentsRe = /<Contents>([\s\S]*?)<\/Contents>/g;
+    let m: RegExpExecArray | null;
+    while ((m = contentsRe.exec(xml))) {
+      const block = m[1];
+      const key = /<Key>([\s\S]*?)<\/Key>/.exec(block)?.[1] ?? '';
+      const size = Number(/<Size>(\d+)<\/Size>/.exec(block)?.[1] ?? 0);
+      const etag = (/<ETag>&quot;([^&]+)&quot;<\/ETag>/.exec(block)?.[1] ??
+        /<ETag>"([^"]+)"<\/ETag>/.exec(block)?.[1] ??
+        '') as string;
+      if (key) objects.push({ key, size, etag });
+    }
+    const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
+    const nextToken = truncated
+      ? /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(xml)?.[1]
+      : undefined;
+    return { objects, nextToken };
+  }
   /** 生成 S3 签名请求头（AWS Signature V4） */
   private async signedHeaders(
     method: string,
