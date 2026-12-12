@@ -468,7 +468,9 @@ fun NowPlayingScreen(
                 }
                 else -> LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    // 顶部留 26dp：歌词区右上角叠着「切换歌词」图标，
+                    // 当前行换成两行后会整体变高并上顶，不留白就会压到图标上。
+                    modifier = Modifier.fillMaxSize().padding(top = 26.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -719,7 +721,7 @@ private fun LyricLineItem(
     active: Boolean,
     positionMs: Long,
 ) {
-    val verticalPadding = if (active) 6.dp else 3.dp
+    val verticalPadding = if (active) 4.dp else 3.dp
     if (active && line.words.isNotEmpty() && line.text.isNotEmpty()) {
         KaraokeWordLine(line = line, positionMs = positionMs, verticalPadding = verticalPadding)
     } else {
@@ -756,20 +758,24 @@ private fun KaraokeWordLine(
     verticalPadding: Dp,
 ) {
     val plain = remember(line.words) { line.words.joinToString("") { it.text } }
-    val style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    val style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
     val measurer = rememberTextMeasurer()
     // ⚠️ 必须给 measure 传最大宽度：不传时它会按「单行自然宽度」排版，
     // 长句就超出屏幕（用户截图里那行英文被切在右边）。这里按屏宽减去页面 + 本行水平边距估算。
     val density = LocalDensity.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val maxTextWidthPx = with(density) { (screenWidthDp.dp - 56.dp).roundToPx() }.coerceAtLeast(64)
+    // 当前逐字行只排 **1 行**：
+    // ① 词内扫光/缩放依赖逐词的水平包围盒，折行时同一个词会被拆到两行，几何会错乱；
+    // ② 2 行的当前行整体变高、向上顶到「切换歌词」图标，观感很乱。
+    // 超长时按省略号收尾（非当前行仍然是两行换行）。
     val layout = remember(plain, style, maxTextWidthPx) {
         measurer.measure(
             text = AnnotatedString(plain),
             style = style,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            softWrap = true,
+            softWrap = false,
             constraints = Constraints(maxWidth = maxTextWidthPx),
         )
     }

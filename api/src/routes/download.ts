@@ -63,13 +63,13 @@ const RELEASES: Release[] = [
     name: 'Android',
     subtitle: '原生客户端 · Kotlin + Jetpack Compose',
     available: true,
-    version: '1.1.22',
-    versionCode: 24,
+    version: '1.1.23',
+    versionCode: 25,
     size: 18495069,
     minOs: 'Android 7.0 (API 24) 及以上',
     publishedAt: '2026-12-12',
-    file: 'TGZJDVsMusic-1.1.22.apk',
-    sha256: '389129b7053e18242e5c65832cb797724f35007099d785f8f10bb10b511dde33',
+    file: 'TGZJDVsMusic-1.1.23.apk',
+    sha256: '1a19a35c731b4be58cc36141ed4e5912d776a8df2259a4e5ff64727615e12076',
   },
   {
     id: 'windows',
@@ -83,7 +83,7 @@ const RELEASES: Release[] = [
     publishedAt: '2026-12-11',
     // 绝对 URL：指向下面的 302 签名跳转端点（安装包本体在 OSS，不进 Pages）
     file: 'https://api.tgzjdv.cn/api/download/windows-installer',
-    sha256: '389129b7053e18242e5c65832cb797724f35007099d785f8f10bb10b511dde33',
+    sha256: '1a19a35c731b4be58cc36141ed4e5912d776a8df2259a4e5ff64727615e12076',
     installNote:
       '下载后直接双击运行安装程序（自动创建开始菜单与桌面快捷方式，可卸载）。已内置 .NET 8 + Windows App SDK 运行时与 VC++ 运行库，无需另外安装；首次启动若出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。',
     ossKey: 'installers/FamousMusic-1.2.2-setup.exe',
