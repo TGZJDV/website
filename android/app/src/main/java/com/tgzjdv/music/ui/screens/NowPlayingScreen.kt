@@ -301,40 +301,63 @@ fun NowPlayingScreen(
         // 翻译候选 = 「原文块 + 空行 + 译文块」，两块来自同一份 plain LRC → **行号一一对应**。
         // 所以：按块切分 → 块内按行号 zip 出「英文→中文」映射 → 再用英文文本去逐字原文里匹配，
         // 匹配到就在那行下面插一条**同一时间戳**的中文行。全程不依赖时间戳，幂等且可重跑。
+        // 翻译候选 = 「原文块 + 空行 + 译文块」。实测两种数据都见过：
+        //   A) 译文块时间戳有效（与原文差 1~2s）→ 按时间配对最准
+        //   B) 译文块时间戳是固定递增的垃圾值 → 只能按位置（自适应头/尾）配对
+        // 所以：先按时间配对，配上的比例太低再退回位置对齐。
         val blocks = translation.lrc.split(Regex("\\n[ \\t]*\\n")).filter { it.isNotBlank() }
         val pairs = HashMap<String, String>()
-        fun blockLines(block: String): List<Pair<String, String>> =
+        fun blockLines(block: String): List<Triple<Long, String, String>> =
             block.lines().mapNotNull { line ->
                 val tag = firstLrcTimeTag(line) ?: return@mapNotNull null
                 val text = stripLrcTags(line)
-                if (text.isEmpty()) null else tag to text
+                if (text.isEmpty()) null else Triple(tagToMs(tag), tag, text)
             }
         fun isCredit(s: String) = Regex("(作词|作曲|编曲|制作人|监制|和声|录音|混音|母带)\\s*[：:]").containsMatchIn(s)
+
         if (blocks.size >= 2) {
-            // 真实结构（实测）：块1 = 逐字英文原文（开头 4 行 credit），块2 = 中文译文，
-            // 中文块的**时间戳是无意义的固定递增**（0.7/2.7/4.7…），所以时间对不上；
-            // 而两块的**尾部是歌词主体**且一一对应 → 从末尾反向配对最稳。
-            val en = blockLines(blocks[0]).filter { !isCredit(it.second) && !hasCjk(it.second) }
-            val zh = blockLines(blocks[1]).filter { !isCredit(it.second) && hasCjk(it.second) }
-            val n = minOf(en.size, zh.size)
-            for (k in 1..n) {
-                pairs[en[en.size - k].second] = zh[zh.size - k].second
+            val en = blockLines(blocks[0]).filter { !isCredit(it.third) && !hasCjk(it.third) }
+            val zh = blockLines(blocks[1]).filter { !isCredit(it.third) }
+
+            // ① 按时间单调配对（容差 3s）
+            val tol = 3000L
+            var j = 0
+            var hit = 0
+            for (e in en) {
+                while (j < zh.size && zh[j].first < e.first - tol) j++
+                val c = zh.getOrNull(j)
+                if (c != null && kotlin.math.abs(c.first - e.first) <= tol) {
+                    if (hasCjk(c.third)) { pairs[e.third] = c.third; hit++ }
+                    j++
+                }
             }
-        }        // 兜底：块结构不对（只有一块/行数差很多）→ 按「英文行下一行是中文」扫一遍
-        if (pairs.isEmpty()) {
-            val ls = translation.lrc.lines()
-            var i = 0
-            while (i < ls.size) {
-                val cur = stripLrcTags(ls[i])
-                if (cur.isEmpty() || hasCjk(cur)) { i++; continue }
-                var j = i + 1
-                while (j < ls.size && stripLrcTags(ls[j]).isEmpty()) j++
-                val nxt = ls.getOrNull(j)?.let { stripLrcTags(it) }.orEmpty()
-                if (nxt.isNotEmpty() && hasCjk(nxt)) pairs[cur] = nxt
-                i = if (j > i) j else i + 1
+
+            // ② 时间配对覆盖率太低 → 退回位置对齐（自适应头/尾）
+            if (hit < en.size * 0.5) {
+                pairs.clear()
+                val zhCn = zh.filter { hasCjk(it.third) }
+                fun stddev(useTail: Boolean): Double {
+                    val n = minOf(en.size, zhCn.size)
+                    if (n < 3) return Double.MAX_VALUE
+                    val ratios = ArrayList<Double>(n)
+                    for (k in 0 until n) {
+                        val e = if (useTail) en[en.size - 1 - k].third else en[k].third
+                        val c = if (useTail) zhCn[zhCn.size - 1 - k].third else zhCn[k].third
+                        val el = e.count { it.isLetterOrDigit() }.coerceAtLeast(1)
+                        ratios.add(c.count { it.isLetterOrDigit() }.toDouble() / el)
+                    }
+                    val mean = ratios.average()
+                    return kotlin.math.sqrt(ratios.sumOf { (it - mean) * (it - mean) } / ratios.size)
+                }
+                val useTail = stddev(true) <= stddev(false)
+                val n = minOf(en.size, zhCn.size)
+                for (k in 0 until n) {
+                    val i = if (useTail) en.size - 1 - k else k
+                    val q = if (useTail) zhCn.size - 1 - k else k
+                    pairs[en[i].third] = zhCn[q].third
+                }
             }
         }
-
         val emitted = HashSet<String>()
         val sb = StringBuilder()
         word.lrc.lines().forEach { raw ->
@@ -992,6 +1015,20 @@ private fun stripLrcTags(raw: String): String =
 private fun firstLrcTimeTag(raw: String): String? =
     Regex("\\[\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?\\]").find(raw)?.value
 
+/** `[mm:ss.xx]` → 毫秒 */
+private fun tagToMs(tag: String): Long {
+    val m = Regex("\\\\[(\\\\d{1,3}):(\\\\d{2})(?:[.:](\\\\d{1,3}))?\\\\]").find(tag) ?: return 0L
+    val min = m.groupValues[1].toLongOrNull() ?: 0L
+    val sec = m.groupValues[2].toLongOrNull() ?: 0L
+    val frac = m.groupValues[3]
+    val ms = when {
+        frac.isEmpty() -> 0L
+        frac.length == 1 -> (frac.toLongOrNull() ?: 0L) * 100
+        frac.length == 2 -> (frac.toLongOrNull() ?: 0L) * 10
+        else -> frac.take(3).toLongOrNull() ?: 0L
+    }
+    return min * 60_000 + sec * 1_000 + ms
+}
 /** 是否含中日韩文字（用来判定「译文行」） */
 private fun hasCjk(text: String): Boolean =
     Regex("[\\u3040-\\u30ff\\u4e00-\\u9fff]").containsMatchIn(text)
