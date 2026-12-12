@@ -242,6 +242,17 @@ fun NowPlayingScreen(
             lyricCandidatesError = null
             runCatching { ApiClient.lyricCandidates(id) }
                 .onSuccess { res ->
+                    // 【临时诊断】把候选原文落盘，方便排查融合格式（看完即删）
+                    runCatching {
+                        val sb = StringBuilder()
+                        res.candidates.forEach { c ->
+                            sb.appendLine("=== ${c.source} | type=${c.type} | id=${c.id} | synced=${c.synced} ===")
+                            sb.appendLine(c.lrc)
+                            sb.appendLine()
+                        }
+                        java.io.File(context.getExternalFilesDir(null), "lyric_probe.txt")
+                            .writeText(sb.toString())
+                    }
                     lyricCandidates = res.candidates.map { candidate ->
                         LyricCandidateUi(
                             candidate = candidate,
@@ -292,22 +303,24 @@ fun NowPlayingScreen(
         // 匹配到就在那行下面插一条**同一时间戳**的中文行。全程不依赖时间戳，幂等且可重跑。
         val blocks = translation.lrc.split(Regex("\\n[ \\t]*\\n")).filter { it.isNotBlank() }
         val pairs = HashMap<String, String>()
-        if (blocks.size >= 2) {
-            // 两块来自同一份 plain LRC → **时间戳完全相同**，用它配对最稳（行数可能不同）
-            fun parseBlock(block: String): List<Pair<String, String>> =
-                block.lines().mapNotNull { line ->
-                    val tag = firstLrcTimeTag(line) ?: return@mapNotNull null
-                    val text = stripLrcTags(line)
-                    if (text.isEmpty()) null else tag to text
-                }
-            val zhByTag = HashMap<String, String>()
-            parseBlock(blocks[1]).forEach { (tag, text) -> if (hasCjk(text)) zhByTag[tag] = text }
-            parseBlock(blocks[0]).forEach { (tag, en) ->
-                val zh = zhByTag[tag]
-                if (zh != null && !hasCjk(en)) pairs[en] = zh
+        fun blockLines(block: String): List<Pair<String, String>> =
+            block.lines().mapNotNull { line ->
+                val tag = firstLrcTimeTag(line) ?: return@mapNotNull null
+                val text = stripLrcTags(line)
+                if (text.isEmpty()) null else tag to text
             }
-        }
-        // 兜底：块结构不对（只有一块/行数差很多）→ 按「英文行下一行是中文」扫一遍
+        fun isCredit(s: String) = Regex("(作词|作曲|编曲|制作人|监制|和声|录音|混音|母带)\\s*[：:]").containsMatchIn(s)
+        if (blocks.size >= 2) {
+            // 真实结构（实测）：块1 = 逐字英文原文（开头 4 行 credit），块2 = 中文译文，
+            // 中文块的**时间戳是无意义的固定递增**（0.7/2.7/4.7…），所以时间对不上；
+            // 而两块的**尾部是歌词主体**且一一对应 → 从末尾反向配对最稳。
+            val en = blockLines(blocks[0]).filter { !isCredit(it.second) && !hasCjk(it.second) }
+            val zh = blockLines(blocks[1]).filter { !isCredit(it.second) && hasCjk(it.second) }
+            val n = minOf(en.size, zh.size)
+            for (k in 1..n) {
+                pairs[en[en.size - k].second] = zh[zh.size - k].second
+            }
+        }        // 兜底：块结构不对（只有一块/行数差很多）→ 按「英文行下一行是中文」扫一遍
         if (pairs.isEmpty()) {
             val ls = translation.lrc.lines()
             var i = 0
