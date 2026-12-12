@@ -38,8 +38,8 @@ android {
         applicationId = "com.tgzjdv.music"
         minSdk = 24
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.1.20"
+        versionCode = 23
+        versionName = "1.1.21"
 
         // 后端 API 地址（可通过 buildConfig 覆盖）
         buildConfigField("String", "API_BASE", "\"https://api.tgzjdv.cn/api\"")

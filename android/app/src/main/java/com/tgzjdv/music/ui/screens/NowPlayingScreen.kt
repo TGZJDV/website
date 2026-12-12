@@ -111,6 +111,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableLongStateOf
 
 /** 预览最多渲染多少行（歌词文本可能上千行，避免一次 compose 太多 Text） */
 private const val MAX_LYRIC_PREVIEW_LINES = 500
@@ -776,15 +778,43 @@ private fun KaraokeWordLine(
         }
     }
 
+    // ⚠️ 播放进度每 500ms 才更新一次（PlayerManager 的轮询间隔），直接用它算词内进度会
+    // 「每半秒突然推进一下」。这里做帧级插值：每次收到新 positionMs 就重置锚点，
+    // 帧间按真实经过时间推进（上限 +700ms，避免卡顿后冲过头）。
+    val isPlaying = PlayerManager.state.collectAsState().value.isPlaying
+    var anchorPos by remember { mutableLongStateOf(positionMs) }
+    var anchorFrame by remember { mutableLongStateOf(0L) }
+    var smoothPos by remember { mutableLongStateOf(positionMs) }
+    LaunchedEffect(positionMs) {
+        anchorPos = positionMs
+        anchorFrame = 0L
+    }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) {
+            smoothPos = anchorPos
+            return@LaunchedEffect
+        }
+        while (true) {
+            withFrameNanos { now ->
+                if (anchorFrame == 0L) anchorFrame = now
+                smoothPos = if (isPlaying) {
+                    anchorPos + ((now - anchorFrame) / 1_000_000L).coerceIn(0L, 700L)
+                } else {
+                    anchorPos
+                }
+            }
+        }
+    }
+
     var activeIndex = -1
     var wordProgress = 0f
     wordRanges.forEachIndexed { i, r ->
-        if (positionMs >= r.startMs) {
+        if (smoothPos >= r.startMs) {
             activeIndex = i
             wordProgress = if (r.endMs == Long.MAX_VALUE || r.endMs <= r.startMs) {
                 1f
             } else {
-                ((positionMs - r.startMs).toFloat() / (r.endMs - r.startMs).toFloat()).coerceIn(0f, 1f)
+                ((smoothPos - r.startMs).toFloat() / (r.endMs - r.startMs).toFloat()).coerceIn(0f, 1f)
             }
         }
     }
