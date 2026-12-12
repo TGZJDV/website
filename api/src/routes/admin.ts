@@ -74,6 +74,8 @@ app.patch('/users/:id', authRequired, requireAdmin, zValidator('json', updateSch
   if (body.banned !== undefined) {
     sets.push('banned = ?');
     params.push(body.banned);
+    // 封禁时顺便递增令牌版本 → 该用户所有已登录设备立即失效
+    if (body.banned === 1) sets.push('token_version = COALESCE(token_version,0) + 1');
   }
   if (sets.length === 0) return c.json({ error: '没有要更新的字段' }, 400);
 

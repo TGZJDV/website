@@ -5,7 +5,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { zValidator } from '@hono/zod-validator';
 import type { Env, AppVariables } from '../types';
-import { hashPassword, randomSalt, signJwt, authRequired } from '../auth';
+import { hashPassword, verifyPassword, randomSalt, signJwt, authRequired } from '../auth';
 import { generateCode } from '../utils';
 import { sendVerificationEmail } from '../email';
 import { hitRateLimit } from '../ratelimit';
@@ -147,7 +147,7 @@ app.post('/register', zValidator('json', registerSchema), async (c) => {
 
   const id = Number(res.meta.last_row_id);
   const expiresIn = Number(c.env.JWT_EXPIRES || 604800);
-  const token = await signJwt({ sub: id, email: normalizedEmail, username }, c.env.JWT_SECRET, expiresIn);
+  const token = await signJwt({ sub: id, email: normalizedEmail, username, tv: 0 }, c.env.JWT_SECRET, expiresIn);
 
   return c.json(
     {
@@ -167,12 +167,26 @@ app.post('/login', zValidator('json', loginSchema), async (c) => {
   if (!row) return c.json({ error: '邮箱或密码错误' }, 401);
   if (Number(row.banned)) return c.json({ error: '该账号已被封禁' }, 403);
 
-  const hash = await hashPassword(password, String(row.password_salt));
-  if (hash !== String(row.password_hash)) return c.json({ error: '邮箱或密码错误' }, 401);
+  const check = await verifyPassword(password, String(row.password_salt), String(row.password_hash));
+  if (!check.matched) return c.json({ error: '邮箱或密码错误' }, 401);
+
+  // 旧哈希（60000 次）在登录成功时透明升级到 210000 次
+  if (check.needsUpgrade) {
+    const newHash = await hashPassword(password, String(row.password_salt));
+    await c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .bind(newHash, Number(row.id))
+      .run()
+      .catch(() => {});
+  }
 
   const expiresIn = Number(c.env.JWT_EXPIRES || 604800);
   const token = await signJwt(
-    { sub: Number(row.id), email: String(row.email), username: String(row.username) },
+    {
+      sub: Number(row.id),
+      email: String(row.email),
+      username: String(row.username),
+      tv: Number(row.token_version || 0),
+    },
     c.env.JWT_SECRET,
     expiresIn
   );
@@ -228,7 +242,8 @@ app.post('/reset-password', zValidator('json', resetSchema), async (c) => {
 
   const salt = randomSalt();
   const passwordHash = await hashPassword(newPassword, salt);
-  await c.env.DB.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE email = ?')
+  // 改密码 → token_version+1：让所有旧 token 立即失效
+  await c.env.DB.prepare('UPDATE users SET password_hash = ?, password_salt = ?, token_version = COALESCE(token_version,0) + 1 WHERE email = ?')
     .bind(passwordHash, salt, normalized)
     .run();
 

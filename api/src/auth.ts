@@ -30,21 +30,62 @@ export function randomSalt(): string {
   return base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)));
 }
 
-/** PBKDF2 密码哈希 */
-export async function hashPassword(password: string, salt: string): Promise<string> {
+/** 新的 PBKDF2 迭代次数（OWASP 建议 SHA-256 ≥ 210000；旧数据是 60000） */
+export const PBKDF2_ITERATIONS = 210000
+const LEGACY_ITERATIONS = 60000
+
+async function pbkdf2(password: string, salt: string, iterations: number): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
     encoder.encode(password),
     { name: 'PBKDF2', hash: 'SHA-256' },
     false,
     ['deriveBits']
-  );
+  )
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: encoder.encode(salt), iterations: 60000, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: encoder.encode(salt), iterations, hash: 'SHA-256' },
     key,
     256
-  );
-  return base64UrlEncode(new Uint8Array(bits));
+  )
+  return base64UrlEncode(new Uint8Array(bits))
+}
+
+/**
+ * PBKDF2 密码哈希（带版本前缀）。
+ * 返回 `pbkdf2$<iterations>$<b64>`；旧数据只有裸 base64（按 60000 次校验）。
+ */
+export async function hashPassword(password: string, salt: string): Promise<string> {
+  const b64 = await pbkdf2(password, salt, PBKDF2_ITERATIONS)
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${b64}`
+}
+
+/** 定长比较，避免时间侧信道 */
+function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+/**
+ * 校验密码。
+ * @returns matched=是否匹配；needsUpgrade=是否需要按新迭代次数重算
+ */
+export async function verifyPassword(
+  password: string,
+  salt: string,
+  stored: string
+): Promise<{ matched: boolean; needsUpgrade: boolean }> {
+  const parts = stored.split('$')
+  if (parts.length === 3 && parts[0] === 'pbkdf2') {
+    const iter = Number(parts[1]) || PBKDF2_ITERATIONS
+    const expected = await pbkdf2(password, salt, iter)
+    return { matched: safeEqual(expected, parts[2]), needsUpgrade: iter < PBKDF2_ITERATIONS }
+  }
+  // 旧格式：裸 base64，60000 次
+  const expected = await pbkdf2(password, salt, LEGACY_ITERATIONS)
+  const matched = safeEqual(expected, stored)
+  return { matched, needsUpgrade: matched }
 }
 
 /** 签发 JWT（HS256） */
