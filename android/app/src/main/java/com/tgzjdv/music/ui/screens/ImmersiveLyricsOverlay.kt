@@ -185,9 +185,13 @@ fun ImmersiveLyricsOverlay(
     isPlaying: Boolean,
     fallbackProgressMs: Long,
     durationMs: Long,
+    /** 歌词是否还在加载（用于区分「加载中」和「真的没有歌词」） */
+    loading: Boolean = false,
     onExit: () -> Unit,
 ) {
     val listState = rememberLazyListState()
+    // 换歌/换歌词时滚回顶部，避免停留在上一首的位置
+    LaunchedEffect(lines) { runCatching { listState.scrollToItem(0) } }
     var controlsVisible by remember { mutableStateOf(true) }
     val isExpressive = LocalIsExpressive.current
     // 循环模式来自全局播放状态（沉浸页不直接持有播放器）
@@ -535,7 +539,11 @@ fun ImmersiveLyricsOverlay(
                 if (lines.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            if (timed) "暂无歌词" else "这首歌没有时间轴歌词",
+                            when {
+                                loading -> "歌词加载中…"
+                                timed -> "暂无歌词"
+                                else -> "这首歌没有时间轴歌词"
+                            },
                             color = Color.White.copy(alpha = 0.6f),
                             style = MaterialTheme.typography.bodyMedium,
                         )

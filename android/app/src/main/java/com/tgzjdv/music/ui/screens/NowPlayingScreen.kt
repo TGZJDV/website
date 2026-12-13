@@ -508,6 +508,7 @@ fun NowPlayingScreen(
                 isPlaying = state.isPlaying,
                 fallbackProgressMs = state.positionMs,
                 durationMs = state.durationMs,
+                loading = lyricsLoading || !lyricsMatchSong,
                 onExit = { showImmersive = false },
             )
         } else {
