@@ -384,13 +384,18 @@ app.post('/complete', authRequired, async (c) => {
   if (audioSize == null) return c.json({ error: '音频文件尚未上传成功' }, 400);
   if (audioSize > MAX_AUDIO) return c.json({ error: '音频文件不能超过 100MB' }, 400);
 
+  // 记录该曲目占用的总字节（音频 + 封面 + 歌词），用于存储统计与配额
+  const coverSize = coverKey ? (await storage.getObjectSize(coverKey)) ?? 0 : 0
+  const lyricsSize = lyricsKey ? (await storage.getObjectSize(lyricsKey)) ?? 0 : 0
+  const totalBytes = audioSize + coverSize + lyricsSize
+
   const res = await c.env.DB.prepare(
-    'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   )
-    .bind(title, artist, genre, coverKey, audioKey, lyricsKey, duration, user.id)
+    .bind(title, artist, genre, coverKey, audioKey, lyricsKey, duration, user.id, totalBytes)
     .run();
 
-  await addUploadBytes(c.env, Number(user.id), audioSize);
+  await addUploadBytes(c.env, Number(user.id), totalBytes);
 
   return c.json({ success: true, id: Number(res.meta.last_row_id) }, 201);
 });
@@ -437,10 +442,13 @@ app.post('/', authRequired, async (c) => {
     await s3(c.env).put(lyricsKey, await lyrics.arrayBuffer(), 'text/plain; charset=utf-8');
   }
 
+  const uploadedTotal =
+    audio.size + (cover instanceof File ? cover.size : 0) + (lyrics instanceof File ? lyrics.size : 0)
+
   const res = await c.env.DB.prepare(
-    'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   )
-    .bind(title, artist, genre, coverKey, audioKey, lyricsKey, Math.max(0, Math.floor(duration)), user.id)
+    .bind(title, artist, genre, coverKey, audioKey, lyricsKey, Math.max(0, Math.floor(duration)), user.id, uploadedTotal)
     .run();
 
   // 累加配额用量（音频 + 封面 + 歌词）

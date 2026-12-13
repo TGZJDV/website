@@ -305,12 +305,21 @@ app.post(
     duration = Math.max(0, Math.min(duration, 24 * 3600));
 
     // f) 写库
+    // 客户端直传的分支拿不到原始字节数，直接问 OSS（HEAD）
+    const audioSize =
+      (await storage.getObjectSize(audioKey)) ??
+      (await storage.getObjectSize(coverKey ?? '')) ??
+      0;
+    const coverSize = coverKey ? (await storage.getObjectSize(coverKey)) ?? 0 : 0;
+    const lyricsSize = lyricsKey ? (await storage.getObjectSize(lyricsKey)) ?? 0 : 0;
+    const totalBytes = audioSize + coverSize + lyricsSize;
+
     let insertResult;
     try {
       insertResult = await c.env.DB.prepare(
-        'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
-        .bind(title, artist, '其他', coverKey, audioKey, lyricsKey, duration, user.id)
+        .bind(title, artist, '其他', coverKey, audioKey, lyricsKey, duration, user.id, totalBytes)
         .run();
     } catch (err) {
       console.error('导入入库失败:', err);
@@ -515,12 +524,21 @@ app.post(
       )
     );
 
+    // 客户端直传的分支拿不到原始字节数，直接问 OSS（HEAD）
+    const audioSize =
+      (await storage.getObjectSize(audioKey)) ??
+      (await storage.getObjectSize(coverKey ?? '')) ??
+      0;
+    const coverSize = coverKey ? (await storage.getObjectSize(coverKey)) ?? 0 : 0;
+    const lyricsSize = lyricsKey ? (await storage.getObjectSize(lyricsKey)) ?? 0 : 0;
+    const totalBytes = audioSize + coverSize + lyricsSize;
+
     let insertResult;
     try {
       insertResult = await c.env.DB.prepare(
-        'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO songs (title, artist, genre, cover_key, audio_key, lyrics_key, duration, uploader_id, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
-        .bind(title, artist, '其他', coverKey, audioKey, lyricsKey, duration, user.id)
+        .bind(title, artist, '其他', coverKey, audioKey, lyricsKey, duration, user.id, totalBytes)
         .run();
     } catch (err) {
       console.error('commit 入库失败:', err);

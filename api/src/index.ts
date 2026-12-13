@@ -130,22 +130,18 @@ app.get('/api/admin/backup/status', authRequired, requireAdmin, async (c) => {
 
 // OSS 用量统计（给状态页/备份决策用）
 app.get('/api/admin/storage-stats', authRequired, requireAdmin, async (c) => {
-  const store = s3(c.env)
-  let objects = 0
-  let bytes = 0
-  for (const prefix of ['songs/', 'covers/', 'lyrics/']) {
-    let token: string | undefined
-    for (let page = 0; page < 30; page++) {
-      const res = await store.listPage(prefix, token)
-      objects += res.objects.length
-      bytes += res.objects.reduce((sum, o) => sum + o.size, 0)
-      if (!res.nextToken) break
-      token = res.nextToken
-    }
-  }
-  return c.json({ objects, bytes, gb: +(bytes / 1073741824).toFixed(3) })
+  // 按库里记录的 size_bytes 统计（比实时列举 OSS 快，也不消耗子请求额度）
+  const row = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS songs, COALESCE(SUM(size_bytes),0) AS bytes, COUNT(*) FILTER (WHERE size_bytes = 0) AS unknown FROM songs'
+  ).first<{ songs: number; bytes: number; unknown: number }>();
+  const bytes = Number(row?.bytes ?? 0);
+  return c.json({
+    songs: Number(row?.songs ?? 0),
+    bytes,
+    gb: +(bytes / 1073741824).toFixed(3),
+    unknownSizeSongs: Number(row?.unknown ?? 0),
+  });
 })
-
 
 // 404
 app.notFound((c) => c.json({ error: '接口不存在' }, 404));

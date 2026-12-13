@@ -87,6 +87,41 @@ app.patch('/users/:id', authRequired, requireAdmin, zValidator('json', updateSch
   return c.json({ success: true, user: updated });
 });
 
+// ---------- 回填 size_bytes（历史数据没有大小） ----------
+// 每次处理 N 首，返回剩余数量；多调几次即可填完
+app.post('/songs/backfill-sizes', authRequired, requireAdmin, async (c) => {
+  const limit = Math.min(50, Number(c.req.query('limit') || 10));
+  const rows = await c.env.DB.prepare(
+    'SELECT id, audio_key, cover_key, lyrics_key FROM songs WHERE size_bytes = 0 LIMIT ?'
+  )
+    .bind(limit)
+    .all<{ id: number; audio_key: string; cover_key: string | null; lyrics_key: string | null }>();
+
+  const store = s3(c.env);
+  let updated = 0;
+  let failed = 0;
+  for (const row of rows.results ?? []) {
+    try {
+      const audio = (await store.getObjectSize(row.audio_key)) ?? 0;
+      const cover = row.cover_key ? (await store.getObjectSize(row.cover_key)) ?? 0 : 0;
+      const lyrics = row.lyrics_key ? (await store.getObjectSize(row.lyrics_key)) ?? 0 : 0;
+      const total = audio + cover + lyrics;
+      if (total > 0) {
+        await c.env.DB.prepare('UPDATE songs SET size_bytes = ? WHERE id = ?').bind(total, row.id).run();
+        updated++;
+      } else {
+        failed++;
+      }
+    } catch (err) {
+      failed++;
+      console.error('backfill size 失败:', row.id, err);
+    }
+  }
+  const rest = await c.env.DB.prepare('SELECT COUNT(*) AS c FROM songs WHERE size_bytes = 0')
+    .first<{ c: number }>()
+    .catch(() => null);
+  return c.json({ success: true, updated, failed, remaining: Number(rest?.c ?? 0) });
+})
 // ---------- 删除用户（清理 OSS 对象 + 级联删除其歌曲/歌单/收藏/评论） ----------
 app.delete('/users/:id', authRequired, requireAdmin, async (c) => {
   const admin = c.get('user');

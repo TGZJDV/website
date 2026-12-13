@@ -367,7 +367,7 @@ export async function buildMetrics(env: Env): Promise<unknown> {
   const [songs, users, bytes, comments] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS c FROM songs').first<{ c: number }>().catch(() => null),
     env.DB.prepare('SELECT COUNT(*) AS c FROM users').first<{ c: number }>().catch(() => null),
-    env.DB.prepare('SELECT COALESCE(SUM(upload_bytes),0) AS s FROM users').first<{ s: number }>().catch(() => null),
+    env.DB.prepare('SELECT COALESCE(SUM(size_bytes),0) AS s FROM songs').first<{ s: number }>().catch(() => null),
     env.DB.prepare('SELECT COUNT(*) AS c FROM comments').first<{ c: number }>().catch(() => null),
   ]);
   return {
