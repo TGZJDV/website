@@ -1,6 +1,7 @@
 package com.tgzjdv.music.ui.screens
 
 import android.widget.Toast
+import com.tgzjdv.music.data.LyricsDiskCache
 import com.tgzjdv.music.data.LyricsPrefs
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.animation.AnimatedVisibility
@@ -167,6 +168,8 @@ fun NowPlayingScreen(
 
     var lyrics by remember { mutableStateOf<List<LrcLine>>(emptyList()) }
     var lyricsLoading by remember { mutableStateOf(false) }
+    // 当前 lyrics 属于哪首歌：防止「切歌后上一首的歌词晚到」把界面覆盖成别的歌
+    var lyricsOwnerId by remember { mutableIntStateOf(-1) }
     // 歌词来源面板 / 预览态（纯 UI 层：预览不写服务器，切歌或保存后清空）
     var showLyricSources by remember { mutableStateOf(false) }
     var lyricCandidatesLoading by remember { mutableStateOf(false) }
@@ -193,20 +196,49 @@ fun NowPlayingScreen(
         lyricCandidatesError = null
         val id = song?.id ?: run {
             lyrics = emptyList()
+            lyricsOwnerId = -1
+            lyricsLoading = false
             return@LaunchedEffect
         }
-        // 先把缓存歌词铺上，避免每次进播放页都空一下
-        val cached = ApiClient.cachedLyrics(id)
-        if (cached != null) {
-            lyrics = LyricParseCache.parse("lyrics:$id", cached)
+
+        // ① 磁盘缓存优先：歌词是纯文本，落盘后切歌/冷启动都能**秒开**，不再闪"暂无歌词"
+        val disk = LyricsDiskCache.get(id)
+        if (disk != null) {
+            lyrics = LyricParseCache.parse("lyrics:$id", disk)
+            lyricsOwnerId = id
             lyricsLoading = false
         } else {
-            lyrics = emptyList()
-            lyricsLoading = true
+            val mem = ApiClient.cachedLyrics(id)
+            if (mem != null) {
+                lyrics = LyricParseCache.parse("lyrics:$id", mem)
+                lyricsOwnerId = id
+                lyricsLoading = false
+            } else {
+                lyrics = emptyList()
+                lyricsOwnerId = id
+                lyricsLoading = true
+            }
         }
-        runCatching { ApiClient.lyrics(id) }
-            .onSuccess { lyrics = LyricParseCache.parse("lyrics:$id", it) }
+
+        // ② 网络刷新（带"过期才刷"策略；磁盘缓存新鲜时也刷，但界面已有内容，不会闪）
+        val remote = try {
+            ApiClient.lyrics(id)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            null
+        }
+
+        // ③ 竞态保护：回来时如果已经切到别的歌，直接丢弃（这就是"显示成另一首"的根源）
+        if (PlayerManager.state.value.song?.id != id) return@LaunchedEffect
+
+        if (remote != null) {
+            lyrics = LyricParseCache.parse("lyrics:$id", remote)
+            lyricsOwnerId = id
+            LyricsDiskCache.put(id, remote)
+        }
         lyricsLoading = false
+
         if (user != null) {
             // 拉到真实收藏状态后写回元数据（随身听与 App 界面都据此刷新）
             runCatching { ApiClient.songDetail(id) }
@@ -413,8 +445,11 @@ fun NowPlayingScreen(
     }
 
     // 预览态优先显示候选歌词；否则显示服务器当前歌词
-    val displayLines = lyricPreview?.lines ?: lyrics
-    val displayTimed = lyricPreview?.timed ?: (lyrics.isNotEmpty() && LrcParser.isTimed(lyrics))
+    // 只有「属于当前这首歌」的歌词才参与渲染（防切歌后上一首的歌词残留/晚到）
+    val lyricsMatchSong = lyricPreview != null || lyricsOwnerId == song?.id
+    val displayLines = lyricPreview?.lines ?: if (lyricsMatchSong) lyrics else emptyList()
+    val displayTimed = lyricPreview?.timed
+        ?: (lyricsMatchSong && lyrics.isNotEmpty() && LrcParser.isTimed(lyrics))
 
     // ⚠️ 播放位置是 500ms 轮询（PlayerManager），直接用它会「滞后半秒」——
     // 表现就是：下一行第一个字已经开始唱了，界面还停在上一句，然后突然跳。
@@ -694,7 +729,12 @@ fun NowPlayingScreen(
                     Text("歌词加载中…", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
                 }
                 displayLines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无歌词", color = AppPalette.muted, style = MaterialTheme.typography.bodySmall)
+                    // 还在等这首歌的歌词（或正在切歌）→ 显示"加载中"，别误导成"没有歌词"
+                    Text(
+                        if (lyricsLoading || !lyricsMatchSong) "歌词加载中…" else "暂无歌词",
+                        color = AppPalette.muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 else -> LazyColumn(
                     state = listState,
@@ -706,14 +746,15 @@ fun NowPlayingScreen(
                 ) {
                     item { Spacer(Modifier.height(40.dp)) }
                     items(displayLines.size) { i ->
-                        // 最后一个词需要「这一行什么时候结束」才能按比例推进：
-                        // 取下一行的开始时间；最后一行用歌曲总时长兜底（再不行 +4s）
+                        // 最后一个词的结束时间：
+                        //   下一句在 5 秒内 → 用下一句开始时间（词按实际节奏推进完）
+                        //   下一句超过 5 秒（间奏/结尾）→ 只用 5 秒，避免最后那个词被拉得极慢
                         val lineStart = displayLines[i].timeMs
                         val nextStart = displayLines.getOrNull(i + 1)?.timeMs
+                        val fiveSec = lineStart + 5_000L
                         val lineEndMs = when {
-                            nextStart != null && nextStart > lineStart -> nextStart
-                            state.durationMs > lineStart -> state.durationMs
-                            else -> lineStart + 4_000L
+                            nextStart != null && nextStart > lineStart && nextStart - lineStart <= 5_000L -> nextStart
+                            else -> fiveSec
                         }
                         LyricLineItem(
                             line = displayLines[i],

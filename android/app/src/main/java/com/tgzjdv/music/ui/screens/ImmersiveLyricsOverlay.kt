@@ -550,11 +550,12 @@ fun ImmersiveLyricsOverlay(
                         item { Spacer(Modifier.height(150.dp)) }
                         items(lines.size) { i ->
                             val lineStart = lines[i].timeMs
+                            // 同竖屏：下一句 5 秒内用下一句开始，否则只用 5 秒
                             val nextStart = lines.getOrNull(i + 1)?.timeMs
+                            val fiveSec = lineStart + 5_000L
                             val lineEndMs = when {
-                                nextStart != null && nextStart > lineStart -> nextStart
-                                durationMs > lineStart -> durationMs
-                                else -> lineStart + 4_000L
+                                nextStart != null && nextStart > lineStart && nextStart - lineStart <= 5_000L -> nextStart
+                                else -> fiveSec
                             }
                             ImmersiveLyricLine(
                                 line = lines[i],

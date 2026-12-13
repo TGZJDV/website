@@ -9,6 +9,7 @@ import com.tgzjdv.music.data.ApiClient
 import com.tgzjdv.music.data.BackgroundStore
 import com.tgzjdv.music.data.TokenStore
 import com.tgzjdv.music.data.UapiKeyStore
+import com.tgzjdv.music.data.LyricsDiskCache
 import com.tgzjdv.music.data.LyricsPrefs
 import com.tgzjdv.music.ui.theme.GlassTuningStore
 import com.tgzjdv.music.ui.theme.NavStyleStore
@@ -39,6 +40,8 @@ class FamousMusicApp : Application(), ImageLoaderFactory {
         UapiKeyStore.init(this)
         // 歌词译文开关（竖屏播放页与横屏沉浸页共用）
         LyricsPrefs.init(this)
+        // 歌词磁盘缓存（秒开 + 离线可看）
+        LyricsDiskCache.init(this)
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
