@@ -109,10 +109,10 @@
         <!-- 背景：模糊的歌曲封面（CoverBackdrop 生成的小图放大） -->
         <Border x:Name="BackdropImage" Background="Transparent" />
         <!-- 暗色遮罩：保证文字可读 -->
-        <Border Background="#B4121212" />
+        <Border Background="#5A121212" />
         <!-- 频谱：藏在底部（低分辨率 WriteableBitmap 放大 → 自带模糊感） -->
         <Image x:Name="SpectrumImage" Stretch="UniformToFill" VerticalAlignment="Bottom"
-               Height="320" Opacity="0.6" IsHitTestVisible="False" />
+               Height="460" Opacity="0.8" IsHitTestVisible="False" />
 
         <Grid x:Name="ContentRoot" Padding="28,18,28,14" RowSpacing="10">
         <Grid.RowDefinitions>

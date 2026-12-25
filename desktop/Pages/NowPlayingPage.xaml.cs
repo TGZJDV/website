@@ -195,7 +195,8 @@ public sealed partial class NowPlayingPage : PageBase
             // ② 竞态保护：回来时如果已经切到别的歌，直接丢弃（否则会显示成另一首）
             if (token != _lyricLoadToken || Player.CurrentSong?.Id != song.Id) return;
 
-            LyricsArea.SetLyrics(lyrics, "这首歌还没有歌词");
+            // memory 缓存命中时 GetAsync 返回的是同一个对象 → 不要再重建一遍视觉树（切歌卡顿优化）
+            if (!ReferenceEquals(lyrics, cached)) LyricsArea.SetLyrics(lyrics, "这首歌还没有歌词");
             UpdateTranslationToggleVisibility();
             LyricsArea.UpdatePosition(Player.Position);
             LyricMetaText.Text = lyrics.IsEmpty
@@ -691,6 +692,9 @@ public sealed partial class NowPlayingPage : PageBase
     {
         var uri = Player.CurrentUri;
         if (uri == null) return;
+        // 稍微延后：先让播放与歌词渲染完成，避免切歌瞬间两个 AudioGraph 同时创建造成卡顿
+        await Task.Delay(600);
+        if (Player.CurrentUri != uri) return;
         try { await SpectrumService.Current.StartAsync(uri); }
         catch (Exception ex) { Diag.Log("spectrum start failed: " + ex.Message); }
     }
@@ -719,8 +723,8 @@ public sealed partial class NowPlayingPage : PageBase
             for (var y = 0; y < h; y++)
             {
                 var fade = (float)(y + 1) / h;
-                fade *= fade;
-                var a = Math.Clamp(v * fade * 1.25f, 0f, 1f);
+                fade = (float)Math.Pow(fade, 1.35);
+                var a = Math.Clamp(v * fade * 1.35f, 0f, 1f);
                 if (a <= 0.004f) continue;
                 var t = (float)y / (h - 1);     // 0=顶 1=底
                 var cr = (byte)(colTo.R + (colFrom.R - colTo.R) * t);

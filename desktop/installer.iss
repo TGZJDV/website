@@ -21,7 +21,7 @@
 
 #define MyAppName "TGZJDV's Music"
 #define MyAppShortName "FamousMusic"
-#define MyAppVersion "1.2.6"
+#define MyAppVersion "1.2.7"
 #define MyAppPublisher "TGZJDV"
 #define MyAppURL "https://music.tgzjdv.cn"
 #define MyAppExeName "FamousMusic.exe"
