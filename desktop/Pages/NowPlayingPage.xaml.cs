@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices.WindowsRuntime;
+using FamousMusic.Desktop.Controls;
 using FamousMusic.Desktop.Data;
 using FamousMusic.Desktop.Services;
 using Microsoft.UI.Xaml;
@@ -24,9 +26,6 @@ public sealed partial class NowPlayingPage : PageBase
     private readonly ObservableCollection<LyricCandidateVm> _candidates = new();
 
     private bool _wired;
-    private bool _userSeeking;
-    /// <summary>seek 刚提交后的短暂保护期（防止旧位置的回调把滑块弹回去）</summary>
-    private DateTime _seekHoldUntil;
     /// <summary>当前 LyricsArea 显示的歌词属于哪首歌（防切歌后上一首的歌词残留）</summary>
     private int _lyricsSongId = -1;
     private bool _savingLyric;
@@ -38,11 +37,28 @@ public sealed partial class NowPlayingPage : PageBase
 
     private int _lyricLoadToken;
 
+    // ---- 频谱（低分辨率 WriteableBitmap → 放大自带模糊，藏在页面底部） ----
+    private const int SpecBitmapW = 96;
+    private const int SpecBitmapH = 32;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _spectrumTimer;
+    private Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap? _specBitmap;
+    private byte[]? _specPixels;
+    private byte[]? _specBlurTmp;
+    private int _specLogCounter;
+    private int _specGen;
+
+    // ---- 背景 ----
+    private int _backdropSongId = -1;
+
+    // ---- 均衡器滑块 ----
+    private readonly List<Slider> _eqSliders = new();
+    private readonly List<TextBlock> _eqValueTexts = new();
+    private bool _eqSlidersBuilding;
+
     public NowPlayingPage()
     {
         InitializeComponent();
         CandidateList.ItemsSource = _candidates;
-        HookSeekSlider();
     }
 
     private bool IsAdmin => Session.User?.IsAdmin == 1;
@@ -53,19 +69,23 @@ public sealed partial class NowPlayingPage : PageBase
     {
         Wire();
         RenderSong(Player.CurrentSong);
-        UpdateLoopIcon();
         UpdateSleepUi();
         _ = LoadLyricsForCurrentAsync();
+        StartSpectrum();
+        UpdateToolChipStates();
     }
 
-    public override void OnNavigatedFrom() => Unwire();
+    public override void OnNavigatedFrom()
+    {
+        StopSpectrum();
+        Unwire();
+    }
 
     private void Wire()
     {
         if (_wired) return;
         _wired = true;
         Player.TrackChanged += OnTrackChanged;
-        Player.PlayingChanged += OnPlayingChanged;
         Player.PositionChanged += OnPositionChanged;
         SleepTimerService.Current.Changed += UpdateSleepUi;
         SleepTimerService.Current.Fired += OnSleepFired;
@@ -76,7 +96,6 @@ public sealed partial class NowPlayingPage : PageBase
         if (!_wired) return;
         _wired = false;
         Player.TrackChanged -= OnTrackChanged;
-        Player.PlayingChanged -= OnPlayingChanged;
         Player.PositionChanged -= OnPositionChanged;
         SleepTimerService.Current.Changed -= UpdateSleepUi;
         SleepTimerService.Current.Fired -= OnSleepFired;
@@ -86,21 +105,14 @@ public sealed partial class NowPlayingPage : PageBase
 
     private void OnTrackChanged(Song song)
     {
+        TranslationToggleButton.Visibility = Visibility.Collapsed;
         RenderSong(song);
         _ = LoadLyricsForCurrentAsync();
-    }
-
-    private void OnPlayingChanged(bool playing)
-    {
-        PlayPauseIcon.Glyph = playing ? "\uE769" : "\uE768";
+        _ = RestartSpectrumAsync();
     }
 
     private void OnPositionChanged(TimeSpan position, TimeSpan total)
     {
-        if (!_userSeeking && DateTime.UtcNow >= _seekHoldUntil && total > TimeSpan.Zero)
-            SeekSlider.Value = Math.Clamp(position.TotalMilliseconds / total.TotalMilliseconds * 1000.0, 0, 1000);
-        PositionText.Text = Format.Clock(position);
-        if (total > TimeSpan.Zero) DurationText.Text = Format.Clock(total);
         // 只让「属于当前歌」的歌词跟随进度（切歌瞬间不拿旧歌词跑位置）
         if (_lyricsSongId == (Player.CurrentSong?.Id ?? -1)) LyricsArea.UpdatePosition(position);
     }
@@ -115,9 +127,7 @@ public sealed partial class NowPlayingPage : PageBase
             SongArtistText.Text = "从发现 / 搜索页选一首开始";
             GenreText.Text = "—";
             CoverImage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            DurationText.Text = "0:00";
-            PositionText.Text = "0:00";
-            SeekSlider.Value = 0;
+            BackdropImage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             LyricMetaText.Text = "";
             _candidatesSongId = -1;
             _candidates.Clear();
@@ -129,10 +139,10 @@ public sealed partial class NowPlayingPage : PageBase
         SongTitleText.Text = song.Title;
         SongArtistText.Text = song.DisplayArtist;
         GenreText.Text = string.IsNullOrWhiteSpace(song.Genre) ? "其他" : song.Genre;
-        DurationText.Text = Format.Duration(song.Duration);
 
         var brush = CoverBrushes.ForSong(song, 600);
         CoverImage.Background = brush ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _ = LoadBackdropAsync(song);
 
         if (song.Id != _candidatesSongId)
         {
@@ -167,6 +177,7 @@ public sealed partial class NowPlayingPage : PageBase
         if (cached != null)
         {
             LyricsArea.SetLyrics(cached, "这首歌还没有歌词");
+            UpdateTranslationToggleVisibility();
             LyricsArea.UpdatePosition(Player.Position);
             LyricMetaText.Text = cached.IsEmpty
                 ? "无歌词"
@@ -185,6 +196,7 @@ public sealed partial class NowPlayingPage : PageBase
             if (token != _lyricLoadToken || Player.CurrentSong?.Id != song.Id) return;
 
             LyricsArea.SetLyrics(lyrics, "这首歌还没有歌词");
+            UpdateTranslationToggleVisibility();
             LyricsArea.UpdatePosition(Player.Position);
             LyricMetaText.Text = lyrics.IsEmpty
                 ? "无歌词"
@@ -362,61 +374,11 @@ public sealed partial class NowPlayingPage : PageBase
         }
     }
 
-    // ================= 播放控制 =================
-
-    private void PlayPauseButton_Click(object sender, RoutedEventArgs e) => Player.TogglePlay();
-
-    private void PreviousButton_Click(object sender, RoutedEventArgs e) => Player.Previous();
-
-    private void NextButton_Click(object sender, RoutedEventArgs e) => Player.Next();
-
-    private void LoopButton_Click(object sender, RoutedEventArgs e)
-    {
-        Player.CycleLoopMode();
-        UpdateLoopIcon();
-    }
-
-    private void UpdateLoopIcon()
-    {
-        LoopIcon.Glyph = Player.LoopGlyph;
-        ToolTipService.SetToolTip(LoopButton, Player.LoopTip);
-        LoopIcon.Foreground = Player.LoopMode == LoopMode.List
-            ? (Brush)Application.Current.Resources["AppMutedBrush"]
-            : (Brush)Application.Current.Resources["AppPrimaryBrush"];
-    }
-
-    /// <summary>
-    /// 修「进度条拖不动」：Slider 的 Thumb 会把 PointerPressed 标 Handled，
-    /// 且拖动中捕获指针会触发 PointerCaptureLost；处理见 <see cref="SeekSliderHook"/>。
-    /// </summary>
-    private void HookSeekSlider()
-    {
-        SeekSliderHook.Attach(SeekSlider, () => _userSeeking = true, EndSeek);
-    }
-    private void EndSeek()
-    {
-        if (!_userSeeking) return;
-        _userSeeking = false;
-        _seekHoldUntil = DateTime.UtcNow.AddMilliseconds(700);
-        Player.SeekToFraction(SeekSlider.Value / 1000.0);
-    }
-
-    // 下面三个 XAML 事件保留为空实现：真正捕获由 HookSeekSlider 负责
-    private void SeekSlider_PointerPressed(object sender, PointerRoutedEventArgs e) { }
-
-    private void SeekSlider_PointerReleased(object sender, PointerRoutedEventArgs e) { }
-
-    private void SeekSlider_PointerCaptureLost(object sender, PointerRoutedEventArgs e) { }
-
-    private void SeekSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_userSeeking) Player.SeekToFraction(e.NewValue / 1000.0);
-    }
-
     // ================= 睡眠定时器 =================
 
     private void SleepButton_Click(object sender, RoutedEventArgs e)
     {
+        PalettePanel.Visibility = Visibility.Collapsed;
         SleepPanel.Visibility = SleepPanel.Visibility == Visibility.Visible
             ? Visibility.Collapsed
             : Visibility.Visible;
@@ -469,5 +431,339 @@ public sealed partial class NowPlayingPage : PageBase
     {
         UpdateSleepUi();
         ShowInfo(Info, "睡眠定时已生效，播放已暂停", "睡眠定时");
+    }
+    // ================= 背景：模糊封面 =================
+
+    private async Task LoadBackdropAsync(Song song)
+    {
+        _backdropSongId = song.Id;
+        try
+        {
+            var bmp = await CoverBackdrop.GetAsync(song);
+            if (bmp == null || _backdropSongId != song.Id) return;
+            BackdropImage.Background = new ImageBrush { ImageSource = bmp, Stretch = Stretch.UniformToFill };
+        }
+        catch { }
+    }
+
+    // ================= 工具按钮状态 =================
+
+    private void UpdateTranslationToggleVisibility()
+    {
+        TranslationToggleButton.Visibility = LyricsArea.HasTranslation ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateToolChipStates()
+    {
+        EqButtonText.Text = Player.EqIsCustom ? "均衡器 · 手动"
+            : (Player.EqPresetKey == "flat" ? "均衡器" : "均衡器 · " + Player.EqPresetName);
+        TranslationToggleText.Text = LyricsArea.ShowTranslation ? "译文 开" : "译文 关";
+    }
+
+    // ================= 译文 / 歌词配色 =================
+
+    private void TranslationToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var on = LyricsArea.ToggleTranslation();
+        TranslationToggleText.Text = on ? "译文 开" : "译文 关";
+    }
+
+    private void ColorButton_Click(object sender, RoutedEventArgs e)
+    {
+        SleepPanel.Visibility = Visibility.Collapsed;
+        PalettePanel.Visibility = PalettePanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        if (PalettePanel.Visibility == Visibility.Visible) BuildPaletteButtons();
+    }
+
+    private void BuildPaletteButtons()
+    {
+        PaletteButtons.Children.Clear();
+        var style = LookupPageStyle("SleepOptionButtonStyle");
+        foreach (var p in LyricsView.Palettes)
+        {
+            var btn = new Button { Content = p.Name, Tag = p.Key };
+            if (style != null) btn.Style = style;
+            if (p.Key == LyricsArea.PaletteKey)
+            {
+                btn.Background = (Brush)Application.Current.Resources["AppPrimarySoftBrush"];
+                btn.Foreground = (Brush)Application.Current.Resources["AppPrimaryBrush"];
+                btn.FontWeight = new Windows.UI.Text.FontWeight { Weight = 600 };
+            }
+            btn.Click += Palette_Click;
+            PaletteButtons.Children.Add(btn);
+        }
+    }
+
+    private void Palette_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string key })
+        {
+            LyricsArea.ApplyPaletteKey(key);
+            BuildPaletteButtons();
+        }
+    }
+
+    private Style? LookupPageStyle(string key)
+    {
+        Style? s = null;
+        try { s = Resources[key] as Style; } catch { }
+        if (s == null) { try { s = Application.Current.Resources[key] as Style; } catch { } }
+        return s;
+    }
+
+    // ================= 均衡器（主窗口内浮层小窗 + 手动调节） =================
+
+    private void EqButton_Click(object sender, RoutedEventArgs e)
+    {
+        SleepPanel.Visibility = Visibility.Collapsed;
+        PalettePanel.Visibility = Visibility.Collapsed;
+        EqOverlay.Visibility = Visibility.Visible;
+        BuildEqButtons();
+        BuildEqSliders();
+    }
+
+    private void EqClose_Click(object sender, RoutedEventArgs e)
+    {
+        EqOverlay.Visibility = Visibility.Collapsed;
+        UpdateToolChipStates();
+    }
+
+    private void EqReset_Click(object sender, RoutedEventArgs e)
+    {
+        Player.SetEqPreset("flat");
+        BuildEqButtons();
+        BuildEqSliders();
+        UpdateToolChipStates();
+    }
+
+    private void BuildEqButtons()
+    {
+        EqPresetPanel.Children.Clear();
+        var style = LookupPageStyle("SleepOptionButtonStyle");
+        var active = Player.EqIsCustom ? "" : Player.EqPresetKey;
+        foreach (var p in PlayerService.EqPresets)
+        {
+            var btn = new Button { Content = p.Name, Tag = p.Key };
+            if (style != null) btn.Style = style;
+            if (p.Key == active)
+            {
+                btn.Background = (Brush)Application.Current.Resources["AppPrimarySoftBrush"];
+                btn.Foreground = (Brush)Application.Current.Resources["AppPrimaryBrush"];
+                btn.FontWeight = new Windows.UI.Text.FontWeight { Weight = 600 };
+            }
+            btn.Click += EqPreset_Click;
+            EqPresetPanel.Children.Add(btn);
+        }
+    }
+
+    private void EqPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string key })
+        {
+            Player.SetEqPreset(key);
+            BuildEqButtons();
+            BuildEqSliders();
+            UpdateToolChipStates();
+        }
+    }
+
+    private static string DbText(double db) => (db >= 0 ? "+" : "") + db.ToString("0.0") + " dB";
+
+    private void BuildEqSliders()
+    {
+        _eqSlidersBuilding = true;
+        try
+        {
+            EqSlidersPanel.Children.Clear();
+            _eqSliders.Clear();
+            _eqValueTexts.Clear();
+            var gains = Player.CurrentEqGains();
+
+            for (var i = 0; i < 4; i++)
+            {
+                var freq = PlayerService.EqBandFreqs[i];
+                var db = Math.Clamp(20 * Math.Log10(Math.Max(0.01, gains[i])), -12, 12);
+
+                var row = new Grid { ColumnSpacing = 8 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
+
+                var lab = new TextBlock
+                {
+                    Text = freq >= 1000 ? (freq / 1000).ToString("0.#") + " kHz" : freq.ToString("0") + " Hz",
+                    FontSize = 12,
+                    Foreground = (Brush)Application.Current.Resources["AppMutedBrush"],
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                var sl = new Slider
+                {
+                    Minimum = -12, Maximum = 12, StepFrequency = 0.5,
+                    Value = db,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsThumbToolTipEnabled = false,
+                };
+                var val = new TextBlock
+                {
+                    Text = DbText(db),
+                    FontSize = 12,
+                    Foreground = (Brush)Application.Current.Resources["AppTextBrush"],
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                };
+                Grid.SetColumn(sl, 1);
+                Grid.SetColumn(val, 2);
+                row.Children.Add(lab);
+                row.Children.Add(sl);
+                row.Children.Add(val);
+
+                _eqSliders.Add(sl);
+                _eqValueTexts.Add(val);
+                sl.ValueChanged += EqSlider_ValueChanged;
+                EqSlidersPanel.Children.Add(row);
+            }
+        }
+        finally
+        {
+            _eqSlidersBuilding = false;
+        }
+    }
+
+    private void EqSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_eqSlidersBuilding || _eqSliders.Count < 4) return;
+        var gains = new double[4];
+        for (var i = 0; i < 4; i++)
+        {
+            var v = _eqSliders[i].Value;
+            gains[i] = Math.Pow(10, v / 20.0);
+            if (i < _eqValueTexts.Count) _eqValueTexts[i].Text = DbText(v);
+        }
+        Player.SetEqCustomGains(gains);
+        BuildEqButtons(); // 手动模式下预设不再高亮
+        UpdateToolChipStates();
+    }
+
+    // ================= 频谱：真实 FFT → 低分辨率位图（放大后自带模糊） =================
+
+    private void EnsureSpectrumBitmap()
+    {
+        if (_specBitmap != null) return;
+        _specBitmap = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(SpecBitmapW, SpecBitmapH);
+        SpectrumImage.Source = _specBitmap;
+    }
+
+    private void StartSpectrum()
+    {
+        _specGen++;
+        EnsureSpectrumBitmap();
+        if (_spectrumTimer == null)
+        {
+            _spectrumTimer = DispatcherQueue.CreateTimer();
+            _spectrumTimer.Interval = TimeSpan.FromMilliseconds(30);
+            _spectrumTimer.IsRepeating = true;
+            _spectrumTimer.Tick += (_, _) => UpdateSpectrumFrame();
+        }
+        _spectrumTimer.Start();
+        _ = RestartSpectrumAsync();
+    }
+
+    /// <summary>
+    /// 停止频谱。AudioGraph 的 Stop/Dispose 是同步的，直接在 UI 线程做会让「退出播放页」卡顿 →
+    /// 延后 400ms 在 UI 线程上回收（期间如果又回到播放页，用 _specGen 取消）。
+    /// </summary>
+    private void StopSpectrum()
+    {
+        _spectrumTimer?.Stop();
+        var gen = ++_specGen;
+        var dq = DispatcherQueue;
+        _ = Task.Delay(400).ContinueWith(_ =>
+        {
+            dq.TryEnqueue(() =>
+            {
+                if (gen != _specGen) return;
+                _ = SpectrumService.Current.StopAsync();
+            });
+        });
+    }
+
+    private async Task RestartSpectrumAsync()
+    {
+        var uri = Player.CurrentUri;
+        if (uri == null) return;
+        try { await SpectrumService.Current.StartAsync(uri); }
+        catch (Exception ex) { Diag.Log("spectrum start failed: " + ex.Message); }
+    }
+
+    private void UpdateSpectrumFrame()
+    {
+        if (_specBitmap == null) return;
+        var frame = SpectrumService.Current.ReadBars(Player.Position, Player.IsPlaying);
+        var n = Math.Min(frame.Bars.Length, SpectrumService.BarCount);
+        var w = SpecBitmapW;
+        var h = SpecBitmapH;
+        if (_specPixels == null) _specPixels = new byte[w * h * 4];
+        if (_specBlurTmp == null) _specBlurTmp = new byte[w * h * 4];
+        var px = _specPixels;
+        Array.Clear(px, 0, px.Length);
+
+        // 颜色跟随「歌词配色」（从底到顶 From → To 渐变）
+        var (colFrom, colTo) = LyricsArea.CurrentPaletteColors();
+
+        // 每个 bar 占 w/n 列；底部亮、向上渐隐（二次衰减）→ 像安卓那样「藏在底部」
+        for (var x = 0; x < w; x++)
+        {
+            var bi = Math.Min(n - 1, x * n / w);
+            var v = frame.Bars[bi];
+            if (v <= 0.001f) continue;
+            for (var y = 0; y < h; y++)
+            {
+                var fade = (float)(y + 1) / h;
+                fade *= fade;
+                var a = Math.Clamp(v * fade * 1.25f, 0f, 1f);
+                if (a <= 0.004f) continue;
+                var t = (float)y / (h - 1);     // 0=顶 1=底
+                var cr = (byte)(colTo.R + (colFrom.R - colTo.R) * t);
+                var cg = (byte)(colTo.G + (colFrom.G - colTo.G) * t);
+                var cb = (byte)(colTo.B + (colFrom.B - colTo.B) * t);
+                var idx = (y * w + x) * 4;
+                // BGRA + 预乘 alpha
+                px[idx] = (byte)(cb * a);
+                px[idx + 1] = (byte)(cg * a);
+                px[idx + 2] = (byte)(cr * a);
+                px[idx + 3] = (byte)(a * 255);
+            }
+        }
+
+        // 横向 3 抽头模糊一遍（再叠加放大后的双线性 → 柔和晕开）
+        var tmp = _specBlurTmp;
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                for (var c = 0; c < 4; c++)
+                {
+                    var l = px[(y * w + Math.Max(0, x - 1)) * 4 + c];
+                    var m = px[(y * w + x) * 4 + c];
+                    var rr = px[(y * w + Math.Min(w - 1, x + 1)) * 4 + c];
+                    tmp[(y * w + x) * 4 + c] = (byte)((l + m + rr) / 3);
+                }
+            }
+        }
+
+        try
+        {
+            using var stream = _specBitmap.PixelBuffer.AsStream();
+            stream.Write(tmp, 0, tmp.Length);
+            _specBitmap.Invalidate();
+        }
+        catch { }
+
+        if ((_specLogCounter++ % 100) == 0)
+        {
+            var mx = 0f; var sum = 0f; var cnt = 0;
+            for (var i = 0; i < n; i++) { if (frame.Bars[i] > mx) mx = frame.Bars[i]; sum += frame.Bars[i]; if (frame.Bars[i] > 0.25f) cnt++; }
+            Diag.Log("Spec bars max=" + mx.ToString("0.00") + " avg=" + (sum / Math.Max(1, n)).ToString("0.00") + " active=" + cnt + "/" + n + " real=" + frame.IsReal);
+        }
     }
 }

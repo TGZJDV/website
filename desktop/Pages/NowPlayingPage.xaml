@@ -105,7 +105,16 @@
 
     </local:PageBase.Resources>
 
-    <Grid Padding="28,18,28,14" RowSpacing="10">
+    <Grid>
+        <!-- 背景：模糊的歌曲封面（CoverBackdrop 生成的小图放大） -->
+        <Border x:Name="BackdropImage" Background="Transparent" />
+        <!-- 暗色遮罩：保证文字可读 -->
+        <Border Background="#B4121212" />
+        <!-- 频谱：藏在底部（低分辨率 WriteableBitmap 放大 → 自带模糊感） -->
+        <Image x:Name="SpectrumImage" Stretch="UniformToFill" VerticalAlignment="Bottom"
+               Height="320" Opacity="0.6" IsHitTestVisible="False" />
+
+        <Grid x:Name="ContentRoot" Padding="28,18,28,14" RowSpacing="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -155,67 +164,9 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- 进度 -->
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <TextBlock x:Name="PositionText" Grid.Column="0" Text="0:00"
-                                   FontSize="11.5" Foreground="{StaticResource AppMutedBrush}"
-                                   VerticalAlignment="Center" />
-
-                        <Slider x:Name="SeekSlider" Grid.Column="1"
-                                Minimum="0" Maximum="1000" Value="0"
-                                StepFrequency="1" IsThumbToolTipEnabled="False"
-                                VerticalAlignment="Center"
-                                ValueChanged="SeekSlider_ValueChanged"
-                                PointerPressed="SeekSlider_PointerPressed"
-                                PointerReleased="SeekSlider_PointerReleased"
-                                PointerCaptureLost="SeekSlider_PointerCaptureLost" />
-
-                        <TextBlock x:Name="DurationText" Grid.Column="2" Text="0:00"
-                                   FontSize="11.5" Foreground="{StaticResource AppMutedBrush}"
-                                   VerticalAlignment="Center" />
-                    </Grid>
-
-                    <!-- 播放控制 -->
-                    <StackPanel Orientation="Horizontal" Spacing="10"
-                                HorizontalAlignment="Center">
-                        <Button Style="{StaticResource BigIconButtonStyle}"
-                                Click="PreviousButton_Click"
-                                ToolTipService.ToolTip="上一首">
-                            <FontIcon Glyph="&#xE892;" FontSize="18"
-                                      Foreground="{StaticResource AppTextBrush}" />
-                        </Button>
-
-                        <Button x:Name="PlayPauseButton" Style="{StaticResource BigPlayButtonStyle}"
-                                Click="PlayPauseButton_Click"
-                                ToolTipService.ToolTip="播放 / 暂停">
-                            <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontSize="20"
-                                      Foreground="White" />
-                        </Button>
-
-                        <Button Style="{StaticResource BigIconButtonStyle}"
-                                Click="NextButton_Click"
-                                ToolTipService.ToolTip="下一首">
-                            <FontIcon Glyph="&#xE893;" FontSize="18"
-                                      Foreground="{StaticResource AppTextBrush}" />
-                        </Button>
-
-                        <Button x:Name="LoopButton" Style="{StaticResource BigIconButtonStyle}"
-                                Click="LoopButton_Click"
-                                ToolTipService.ToolTip="循环模式">
-                            <FontIcon x:Name="LoopIcon" Glyph="&#xE8EE;" FontSize="16"
-                                      Foreground="{StaticResource AppMutedBrush}" />
-                        </Button>
-                    </StackPanel>
-
-                    <!-- 工具区 -->
-                    <StackPanel Orientation="Horizontal" Spacing="8"
-                                HorizontalAlignment="Center">
+                    <!-- 工具区（可换行：选项多了） -->
+                    <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8"
+                                        HorizontalAlignment="Center">
                         <Button x:Name="LyricSourceButton"
                                 Style="{StaticResource ToolChipButtonStyle}"
                                 Click="LyricSourceButton_Click"
@@ -239,7 +190,45 @@
                                            Foreground="{StaticResource AppTextBrush}" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
+                        <Button x:Name="EqButton"
+                                Style="{StaticResource ToolChipButtonStyle}"
+                                Click="EqButton_Click"
+                                ToolTipService.ToolTip="均衡器：选择音效预设">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE9E9;" FontSize="12"
+                                          Foreground="{StaticResource AppTextBrush}" />
+                                <TextBlock x:Name="EqButtonText" Text="均衡器" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AppTextBrush}" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="TranslationToggleButton" Style="{StaticResource ToolChipButtonStyle}"
+                                Click="TranslationToggle_Click" ToolTipService.ToolTip="显示 / 隐藏歌词译文">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8D2;" FontSize="12" Foreground="{StaticResource AppTextBrush}" />
+                                <TextBlock x:Name="TranslationToggleText" Text="译文 开" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AppTextBrush}" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ColorButton" Style="{StaticResource ToolChipButtonStyle}"
+                                Click="ColorButton_Click" ToolTipService.ToolTip="歌词配色（含渐变色）">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE790;" FontSize="12" Foreground="{StaticResource AppTextBrush}" />
+                                <TextBlock Text="歌词配色" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AppTextBrush}" />
+                            </StackPanel>
+                        </Button>                    </controls:WrapPanel>
+
+                    <!-- 歌词配色面板（内联） -->
+                    <Border x:Name="PalettePanel" Visibility="Collapsed"
+                            Background="{StaticResource AppGlassStrongBrush}"
+                            CornerRadius="16" Padding="14" BorderThickness="1"
+                            BorderBrush="{StaticResource AppGlassHairlineBrush}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="歌词配色" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AppTextBrush}" />
+                            <controls:WrapPanel x:Name="PaletteButtons" HorizontalSpacing="6" VerticalSpacing="6" />
+                        </StackPanel>
+                    </Border>
 
                     <!-- 睡眠定时剩余状态 -->
                     <StackPanel x:Name="SleepStatusRow" Orientation="Horizontal" Spacing="8"
@@ -280,6 +269,7 @@
                                     Click="SleepEndOfTrackButton_Click" />
                         </StackPanel>
                     </Border>
+
                 </StackPanel>
             </ScrollViewer>
 
@@ -338,12 +328,7 @@
                 </Border>
 
                 <!-- 歌词本体 + 来源面板（玻璃卡片内，来源面板覆盖在同一格） -->
-                <Border Grid.Row="2"
-                        Background="{StaticResource AppGlassBrush}"
-                        BorderBrush="{StaticResource AppGlassHairlineBrush}"
-                        BorderThickness="1"
-                        CornerRadius="18"
-                        Padding="8">
+                <Border Grid.Row="2" Background="Transparent" BorderThickness="0" Padding="0">
                     <Grid>
                         <controls:LyricsView x:Name="LyricsArea" />
 
@@ -413,5 +398,31 @@
                 </Border>
             </Grid>
         </Grid>
+    </Grid>
+
+      <!-- ===== 均衡器小窗（主窗口内的浮层） ===== -->
+      <Grid x:Name="EqOverlay" Visibility="Collapsed" Background="#99000000">
+          <Border Width="500" HorizontalAlignment="Center" VerticalAlignment="Center"
+                  Background="{StaticResource AppSurface2Brush}"
+                  BorderBrush="{StaticResource AppGlassHairlineBrush}" BorderThickness="1"
+                  CornerRadius="18" Padding="22,18">
+              <StackPanel Spacing="12">
+                  <Grid>
+                      <TextBlock Text="均衡器" FontSize="18" FontWeight="SemiBold"
+                                 Foreground="{StaticResource AppTextBrush}" VerticalAlignment="Center" />
+                      <Button Content="✕" HorizontalAlignment="Right"
+                              Style="{StaticResource ToolChipButtonStyle}" Click="EqClose_Click" />
+                  </Grid>
+                  <TextBlock Text="预设" FontSize="12" Foreground="{StaticResource AppMutedBrush}" />
+                  <controls:WrapPanel x:Name="EqPresetPanel" HorizontalSpacing="6" VerticalSpacing="6" />
+                  <TextBlock Text="手动调节（dB）" FontSize="12" Foreground="{StaticResource AppMutedBrush}" Margin="0,4,0,0" />
+                  <StackPanel x:Name="EqSlidersPanel" Spacing="4" />
+                  <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                      <Button Content="重置" Style="{StaticResource ToolChipButtonStyle}" Click="EqReset_Click" />
+                      <Button Content="完成" Style="{StaticResource ToolChipButtonStyle}" Click="EqClose_Click" />
+                  </StackPanel>
+              </StackPanel>
+          </Border>
+      </Grid>
     </Grid>
 </local:PageBase>

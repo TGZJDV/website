@@ -38,6 +38,7 @@ public sealed partial class MePage : PageBase
 
         var user = Session.User!;
         AvatarText.Text = string.IsNullOrEmpty(user.Username) ? "?" : user.Username[..1].ToUpperInvariant();
+        SetAvatarImage(user);
         UserName.Text = user.Username;
         UserEmail.Text = user.Email;
         var sub = string.IsNullOrWhiteSpace(user.Title) ? "普通用户" : user.Title!;
@@ -45,6 +46,33 @@ public sealed partial class MePage : PageBase
         UserTitle.Text = sub;
     }
 
+    /// <summary>用户头像图片（ApiClient.AvatarUrl）；没头像时保持字母占位</summary>
+    private void SetAvatarImage(Data.User user)
+    {
+        try
+        {
+            var url = Data.ApiClient.AvatarUrl(user);
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                AvatarImage.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                return;
+            }
+            var bmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
+            {
+                DecodePixelWidth = 128,
+                UriSource = new Uri(url),
+            };
+            AvatarImage.Background = new Microsoft.UI.Xaml.Media.ImageBrush
+            {
+                ImageSource = bmp,
+                Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill,
+            };
+        }
+        catch
+        {
+            AvatarImage.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+    }
     private async void LoginButton_Click(object sender, RoutedEventArgs e) => await DoLoginAsync();
 
     private async void PasswordBox_KeyDown(object sender, KeyRoutedEventArgs e)

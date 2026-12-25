@@ -46,6 +46,8 @@
             IsPaneToggleButtonVisible="True"
             AlwaysShowHeader="False"
             SelectionChanged="NavView_SelectionChanged"
+            PaneOpened="NavView_PaneOpened"
+            PaneClosed="NavView_PaneClosed"
             Background="Transparent">
 
             <!-- 导航选中态：主色淡底 + 主色前景（覆盖 WinUI 主题资源键） -->
@@ -93,16 +95,7 @@
                         <FontIcon Glyph="&#xE8F1;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavMe" Tag="me" Content="我的">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE77B;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavNowPlaying" Tag="nowplaying" Content="正在播放">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8D6;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
+
                 <!-- 管理员入口：非管理员由 code-behind 设成 Collapsed -->
                 <NavigationViewItem x:Name="NavAdminTags" Tag="admintags" Content="标签工具"
                                     Visibility="Collapsed">
@@ -118,40 +111,37 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
-            <!-- 导航栏底部：登录状态卡片 -->
+            <!-- 导航栏底部：用户头像 + 用户名（整块可点击 → 进入「我的」） -->
             <NavigationView.PaneFooter>
-                <Grid Margin="0,8,0,10" RowSpacing="6">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <Border Grid.Row="0"
-                            Padding="12" CornerRadius="12"
-                            Background="{StaticResource AppGlassBrush}"
-                            BorderBrush="{StaticResource AppHairlineBrush}"
-                            BorderThickness="1">
-                        <StackPanel Spacing="2">
+                <Button x:Name="UserFooterButton"
+                        Click="UserFooterButton_Click"
+                        Background="Transparent" BorderThickness="0"
+                        Padding="4,6" CornerRadius="10"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Left"
+                        ToolTipService.ToolTip="我的">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Grid Width="36" Height="36">
+                            <Border x:Name="NavAvatarFallback" CornerRadius="18"
+                                    Background="{StaticResource AppSurface3Brush}">
+                                <FontIcon Glyph="&#xE77B;" FontSize="16"
+                                          Foreground="{StaticResource AppMutedBrush}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <Border x:Name="NavAvatarImage" CornerRadius="18" Background="Transparent" />
+                        </Grid>
+                        <StackPanel x:Name="NavUserText" VerticalAlignment="Center" Spacing="1">
                             <TextBlock x:Name="NavUserName" Text="未登录"
                                        FontSize="13" FontWeight="SemiBold"
                                        Foreground="{StaticResource AppTextBrush}"
                                        TextTrimming="CharacterEllipsis" />
-                            <TextBlock x:Name="NavUserSub" Text="登录后可收藏 / 歌单"
-                                       FontSize="12"
+                            <TextBlock x:Name="NavUserSub" Text="点击登录 / 我的"
+                                       FontSize="11.5"
                                        Foreground="{StaticResource AppMutedBrush}"
                                        TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                    </Border>
-
-                    <Button Grid.Row="1" x:Name="RefreshMeButton"
-                            Content="刷新账号信息"
-                            Style="{StaticResource PillButtonStyle}"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Center"
-                            FontSize="12"
-                            Click="RefreshMeButton_Click"
-                            ToolTipService.ToolTip="用本地 token 重新拉取用户信息" />
-                </Grid>
+                    </StackPanel>
+                </Button>
             </NavigationView.PaneFooter>
 
             <!-- 页面宿主 -->
@@ -159,7 +149,7 @@
         </NavigationView>
 
         <!-- ==================== 底部播放条（毛玻璃 + 悬浮圆角） ==================== -->
-        <Border Grid.Row="1"
+        <Border x:Name="PlayerBar" Grid.Row="1"
                 Background="{StaticResource AppPlayerBarAcrylicBrush}"
                 BorderBrush="{StaticResource AppGlassHairlineBrush}"
                 BorderThickness="1"
@@ -187,7 +177,7 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
-                        <Grid Grid.Column="0" Width="48" Height="48">
+                        <Grid x:Name="BarCoverHost" Grid.Column="0" Width="48" Height="48">
                             <Border x:Name="BarCover"
                                     CornerRadius="8"
                                     Background="{StaticResource CoverFallbackBrush}">
@@ -221,10 +211,10 @@
 
                     <StackPanel Grid.Row="0" Orientation="Horizontal"
                                 HorizontalAlignment="Center" Spacing="6">
-                        <Button Style="{StaticResource PlayerIconButtonStyle}"
+                        <Button x:Name="BarPrevButton" Style="{StaticResource PlayerIconButtonStyle}"
                                 Click="PreviousButton_Click"
                                 ToolTipService.ToolTip="上一首">
-                            <FontIcon Glyph="&#xE892;" FontSize="15"
+                            <FontIcon x:Name="BarPrevIcon" Glyph="&#xE892;" FontSize="15"
                                       Foreground="{StaticResource AppTextBrush}" />
                         </Button>
 
@@ -235,10 +225,10 @@
                             <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontSize="15" Foreground="White" />
                         </Button>
 
-                        <Button Style="{StaticResource PlayerIconButtonStyle}"
+                        <Button x:Name="BarNextButton" Style="{StaticResource PlayerIconButtonStyle}"
                                 Click="NextButton_Click"
                                 ToolTipService.ToolTip="下一首">
-                            <FontIcon Glyph="&#xE893;" FontSize="15"
+                            <FontIcon x:Name="BarNextIcon" Glyph="&#xE893;" FontSize="15"
                                       Foreground="{StaticResource AppTextBrush}" />
                         </Button>
 

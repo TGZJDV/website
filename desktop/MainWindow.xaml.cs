@@ -1,4 +1,5 @@
 using System.IO;
+using FamousMusic.Desktop.Data;
 using FamousMusic.Desktop.Pages;
 using FamousMusic.Desktop.Services;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -6,6 +7,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
 
@@ -22,6 +24,11 @@ public sealed partial class MainWindow : Window
     /// <summary>seek 刚提交后的短暂保护期（防止旧位置的回调把滑块弹回去）</summary>
     private DateTime _seekHoldUntil;
     private string _currentKey = "";
+    /// <summary>进入「正在播放」之前的页面（从播放页返回时用）</summary>
+    private string _lastNonNowPlayingKey = "discover";
+    // 正在播放页：底栏控制区背景改透明（露出后面的模糊封面）；离开时还原
+    private Brush? _playerBarBg;
+    private Brush? _playerBarBorder;
 
     /// <summary>页面缓存：同一 key 复用实例，避免来回切换反复请求接口</summary>
     private readonly Dictionary<string, PageBase> _pages = new();
@@ -36,6 +43,7 @@ public sealed partial class MainWindow : Window
         TryResize();
         ApplyDarkTitleBar();
         HookSeekSlider();
+        UpdatePaneFooter();
 
         Session.Current.Load();
         // 睡眠定时器的 1 秒计时器跑在 UI 队列上（必须先注入，播放页才能用）
@@ -147,6 +155,18 @@ public sealed partial class MainWindow : Window
         if (args.SelectedItem is NavigationViewItem { Tag: string key }) Navigate(key);
     }
 
+    /// <summary>「我的」「正在播放」没有侧栏入口了，由左下角头像 / 底栏封面进入。</summary>
+    private NavigationViewItem? NavItemFor(string key) => key switch
+    {
+        "discover" => NavDiscover,
+        "search" => NavSearch,
+        "genres" => NavGenres,
+        "playlists" => NavPlaylists,
+        "admintags" => NavAdminTags,
+        "adminimport" => NavAdminImport,
+        _ => null,
+    };
+
     /// <summary>切换页面。页面实例缓存起来复用，每次进入调用 OnNavigatedTo 刷新。</summary>
     private void Navigate(string key)
     {
@@ -155,6 +175,7 @@ public sealed partial class MainWindow : Window
         // 页面实例是复用的：切走前先退订全局事件，避免隐藏页面继续空转刷新
         if (ContentFrame.Content is PageBase previous) previous.OnNavigatedFrom();
 
+        if (key != "nowplaying") _lastNonNowPlayingKey = key;
         _currentKey = key;
 
         if (!_pages.TryGetValue(key, out var page))
@@ -166,7 +187,125 @@ public sealed partial class MainWindow : Window
 
         ContentFrame.Content = page;
         page.OnNavigatedTo();
+        if (key == "nowplaying") PlayNowPlayingEnterAnimation(page);
+
+        // 侧栏选中项：有入口的页面对上；「我的」「正在播放」把选中项清空（它们没有侧栏入口）
+        var item = NavItemFor(key);
+        if (!ReferenceEquals(NavView.SelectedItem, item)) NavView.SelectedItem = item;
+
+        ApplyNowPlayingChrome(key == "nowplaying");
     }
+
+    /// <summary>
+    /// 展开「正在播放」页时的入场动画：淡入 + 轻微缩放（0.965 → 1，easeOutCubic，约 300ms）。
+    /// 页面从底栏封面 / 左下角打开时不再"硬切"。
+    /// </summary>
+    private void PlayNowPlayingEnterAnimation(UIElement page)
+    {
+        try
+        {
+            page.Opacity = 0;
+            page.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+            var scale = new ScaleTransform { ScaleX = 0.965, ScaleY = 0.965 };
+            page.RenderTransform = scale;
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var sb = new Storyboard();
+
+            var fade = new DoubleAnimation
+            {
+                From = 0, To = 1,
+                Duration = new Duration(TimeSpan.FromMilliseconds(260)),
+                EasingFunction = ease,
+            };
+            Storyboard.SetTarget(fade, page);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            sb.Children.Add(fade);
+
+            var sx = new DoubleAnimation
+            {
+                From = 0.965, To = 1,
+                Duration = new Duration(TimeSpan.FromMilliseconds(320)),
+                EasingFunction = ease,
+            };
+            Storyboard.SetTarget(sx, scale);
+            Storyboard.SetTargetProperty(sx, "ScaleX");
+            sb.Children.Add(sx);
+
+            var sy = new DoubleAnimation
+            {
+                From = 0.965, To = 1,
+                Duration = new Duration(TimeSpan.FromMilliseconds(320)),
+                EasingFunction = ease,
+            };
+            Storyboard.SetTarget(sy, scale);
+            Storyboard.SetTargetProperty(sy, "ScaleY");
+            sb.Children.Add(sy);
+
+            sb.Begin();
+        }
+        catch
+        {
+            page.Opacity = 1;
+        }
+    }
+    /// <summary>
+    /// 进入「正在播放」页时的窗口外观：
+    ///   * 隐藏侧边栏（整块，包括展开按钮）
+    ///   * 隐藏底栏左下角的封面（页面里已有大封面）
+    ///   * 把底栏的播放控制按钮放大（页面内的控制按钮已移除）
+    /// </summary>
+    private void ApplyNowPlayingChrome(bool on)
+    {
+        NavView.IsPaneVisible = !on;
+        BarCoverHost.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+
+        // 底栏背景：正在播放页时整条透明（控制按钮"悬浮"在模糊封面上），其它页恢复毛玻璃
+        if (_playerBarBg == null) { _playerBarBg = PlayerBar.Background; _playerBarBorder = PlayerBar.BorderBrush; }
+        if (on)
+        {
+            PlayerBar.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            PlayerBar.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+        else
+        {
+            PlayerBar.Background = _playerBarBg;
+            PlayerBar.BorderBrush = _playerBarBorder;
+        }
+
+        // 控制按钮：普通 34/38 → 正在播放页 46/58
+        var iconSize = on ? 46.0 : 34.0;
+        var playSize = on ? 58.0 : 38.0;
+        BarPrevButton.Width = BarPrevButton.Height = iconSize;
+        BarNextButton.Width = BarNextButton.Height = iconSize;
+        LoopButton.Width = LoopButton.Height = iconSize;
+        BarPrevButton.CornerRadius = new CornerRadius(iconSize / 2);
+        BarNextButton.CornerRadius = new CornerRadius(iconSize / 2);
+        LoopButton.CornerRadius = new CornerRadius(iconSize / 2);
+        PlayPauseButton.Width = PlayPauseButton.Height = playSize;
+        PlayPauseButton.CornerRadius = new CornerRadius(playSize / 2);
+
+        BarPrevIcon.FontSize = on ? 22 : 15;
+        BarNextIcon.FontSize = on ? 22 : 15;
+        LoopIcon.FontSize = on ? 19 : 15;
+        PlayPauseIcon.FontSize = on ? 26 : 15;
+    }
+
+    // ---- 侧边栏展开/收起：折叠后只显示头像 ----
+    private void NavView_PaneOpened(NavigationView sender, object args) => UpdatePaneFooter();
+    private void NavView_PaneClosed(NavigationView sender, object args) => UpdatePaneFooter();
+
+    private void UpdatePaneFooter()
+    {
+        if (NavUserText == null) return;
+        var open = NavView.IsPaneOpen;
+        NavUserText.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        UserFooterButton.HorizontalContentAlignment = open ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        UserFooterButton.Padding = open ? new Thickness(4, 6, 4, 6) : new Thickness(0, 6, 0, 6);
+    }
+
+    /// <summary>点击侧栏左下角头像 / 用户名 → 进入「我的」</summary>
+    private void UserFooterButton_Click(object sender, RoutedEventArgs e) => NavigateTo("me");
 
     private static PageBase CreatePage(string key) => key switch
     {
@@ -274,8 +413,6 @@ public sealed partial class MainWindow : Window
 
     // ================= 用户信息 =================
 
-    private void RefreshMeButton_Click(object sender, RoutedEventArgs e) => _ = RefreshMeAsync();
-
     private async Task RefreshMeAsync()
     {
         await Session.Current.RefreshMeAsync();
@@ -295,11 +432,13 @@ public sealed partial class MainWindow : Window
         {
             NavUserName.Text = s.User.Username;
             NavUserSub.Text = string.IsNullOrWhiteSpace(s.User.Title) ? s.User.Email : s.User.Title!;
+            SetNavAvatar(s.User);
         }
         else
         {
             NavUserName.Text = "未登录";
-            NavUserSub.Text = "登录后可收藏 / 歌单";
+            NavUserSub.Text = "点击登录 / 我的";
+            NavAvatarImage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }
 
         // 掉权限 / 登出时不要停在管理员页面
@@ -311,23 +450,36 @@ public sealed partial class MainWindow : Window
     public void UpdateUserBadgePublic() => UpdateUserBadge();
 
     /// <summary>供页面跳转到其它页（如歌单页提示去「我的」登录）</summary>
-    public void NavigateTo(string key)
+    public void NavigateTo(string key) => Navigate(key);
+
+    /// <summary>侧栏左下角头像：有头像就显示图片，没有保持占位图标</summary>
+    private void SetNavAvatar(User user)
     {
-        var item = key switch
+        try
         {
-            "search" => NavSearch,
-            "genres" => NavGenres,
-            "playlists" => NavPlaylists,
-            "me" => NavMe,
-            "nowplaying" => NavNowPlaying,
-            "admintags" => NavAdminTags,
-            "adminimport" => NavAdminImport,
-            _ => NavDiscover,
-        };
-        NavView.SelectedItem = item;
-        Navigate(key);
+            var url = Data.ApiClient.AvatarUrl(user);
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                NavAvatarImage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                return;
+            }
+            var bmp = new BitmapImage { DecodePixelWidth = 72, UriSource = new Uri(url) };
+            NavAvatarImage.Background = new ImageBrush { ImageSource = bmp, Stretch = Stretch.UniformToFill };
+        }
+        catch
+        {
+            NavAvatarImage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
     }
 
     /// <summary>点击底部播放条左侧（封面 / 歌名）打开播放页</summary>
-    private void OpenNowPlayingButton_Click(object sender, RoutedEventArgs e) => NavigateTo("nowplaying");
+    private void OpenNowPlayingButton_Click(object sender, RoutedEventArgs e)
+    {
+        // 左下角标题/封面：在其它页时 → 进入正在播放；已经在正在播放页时 → 再点一次返回上一页
+        // （播放页会隐藏侧边栏，没有别的返回入口）
+        if (_currentKey == "nowplaying")
+            NavigateTo(string.IsNullOrEmpty(_lastNonNowPlayingKey) ? "discover" : _lastNonNowPlayingKey);
+        else
+            NavigateTo("nowplaying");
+    }
 }

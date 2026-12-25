@@ -26,38 +26,64 @@
             <!-- ============ 登录卡片（未登录） ============ -->
             <Border x:Name="LoginCard"
                     Style="{StaticResource PanelCardBorderStyle}"
-                    Padding="20">
-                <StackPanel Spacing="10" MaxWidth="380" HorizontalAlignment="Left">
-                    <TextBlock Text="登录 TGZJDV's Music" Style="{StaticResource SectionTitleTextStyle}" />
-                    <TextBlock Text="账号与网站 / Android 版通用"
-                               FontSize="12" Foreground="{StaticResource AppMutedBrush}" />
+                    Padding="34,30,34,30"
+                    MaxWidth="440"
+                    HorizontalAlignment="Center"
+                    Margin="0,10,0,0">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="8" HorizontalAlignment="Center" Margin="0,0,0,8">
+                        <Border Width="60" Height="60" CornerRadius="30"
+                                Background="{StaticResource AppPrimaryBrush}"
+                                HorizontalAlignment="Center">
+                            <FontIcon Glyph="&#xE8D6;" FontSize="26" Foreground="White"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="欢迎回来"
+                                   FontSize="22" FontWeight="SemiBold"
+                                   Foreground="{StaticResource AppTextBrush}"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="登录后同步收藏、歌单与播放记录"
+                                   FontSize="12.5" Foreground="{StaticResource AppMutedBrush}"
+                                   HorizontalAlignment="Center" />
+                    </StackPanel>
 
-                    <TextBox x:Name="EmailBox" PlaceholderText="邮箱"
-                             Height="40" FontSize="14"
+                    <TextBlock Text="邮箱" FontSize="12" Foreground="{StaticResource AppMutedBrush}" Margin="2,4,0,0" />
+                    <TextBox x:Name="EmailBox" PlaceholderText="name@example.com"
+                             Height="46" FontSize="14.5" CornerRadius="10"
+                             Padding="14,0,14,0"
                              VerticalContentAlignment="Center" />
 
-                    <PasswordBox x:Name="PasswordBox" PlaceholderText="密码"
-                                 Height="40" FontSize="14"
+                    <TextBlock Text="密码" FontSize="12" Foreground="{StaticResource AppMutedBrush}" Margin="2,4,0,0" />
+                    <PasswordBox x:Name="PasswordBox" PlaceholderText="请输入密码"
+                                 Height="46" FontSize="14.5" CornerRadius="10"
+                                 Padding="14,0,14,0"
                                  VerticalContentAlignment="Center"
                                  KeyDown="PasswordBox_KeyDown" />
 
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Button x:Name="LoginButton"
-                                Style="{StaticResource PillPrimaryButtonStyle}"
-                                Click="LoginButton_Click"
-                                ToolTipService.ToolTip="登录">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE72E;" FontSize="13" Foreground="White" />
-                                <TextBlock Text="登录" FontSize="12.5" FontWeight="SemiBold" Foreground="White" />
-                            </StackPanel>
-                        </Button>
-                        <ProgressRing x:Name="LoginBusy" IsActive="False"
-                                      Width="18" Height="18"
-                                      Foreground="{StaticResource AppPrimaryBrush}" />
-                    </StackPanel>
+                    <Button x:Name="LoginButton"
+                            Style="{StaticResource PillPrimaryButtonStyle}"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Center"
+                            Height="46" CornerRadius="23"
+                            Margin="0,10,0,0"
+                            Click="LoginButton_Click"
+                            ToolTipService.ToolTip="登录">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE72E;" FontSize="14" Foreground="White" />
+                            <TextBlock Text="登 录" FontSize="14" FontWeight="SemiBold" Foreground="White" />
+                        </StackPanel>
+                    </Button>
+
+                    <ProgressRing x:Name="LoginBusy" IsActive="False"
+                                  Width="18" Height="18"
+                                  HorizontalAlignment="Center"
+                                  Foreground="{StaticResource AppPrimaryBrush}" />
+
+                    <TextBlock Text="还没有账号？可在手机 App 或网页端注册后回来登录"
+                               FontSize="11.5" Foreground="{StaticResource AppMutedBrush}"
+                               TextAlignment="Center" Margin="0,4,0,0" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
-
             <!-- ============ 已登录卡片 ============ -->
             <Border x:Name="UserCard"
                     Style="{StaticResource PanelCardBorderStyle}"
@@ -70,12 +96,14 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0" Width="56" Height="56" CornerRadius="28"
-                            Background="{StaticResource AppPrimaryBrush}">
-                        <TextBlock x:Name="AvatarText" Text="?"
-                                   FontSize="22" FontWeight="SemiBold" Foreground="White"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
+                    <Grid Grid.Column="0" Width="64" Height="64">
+                        <Border CornerRadius="32" Background="{StaticResource AppPrimaryBrush}">
+                            <TextBlock x:Name="AvatarText" Text="?"
+                                       FontSize="24" FontWeight="SemiBold" Foreground="White"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <Border x:Name="AvatarImage" CornerRadius="32" Background="Transparent" />
+                    </Grid>
 
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                         <TextBlock x:Name="UserName" Style="{StaticResource SectionTitleTextStyle}" FontSize="18" />

@@ -72,7 +72,7 @@ public sealed class SpectrumService : IDisposable
     public static SpectrumService Current { get; } = new();
 
     /// <summary>柱子数量（与参考实现一致）</summary>
-    public const int BarCount = 32;
+    public const int BarCount = 48;
 
     /// <summary>FFT 窗口大小（与参考实现一致）</summary>
     private const int FftSize = 1024;
@@ -111,6 +111,8 @@ public sealed class SpectrumService : IDisposable
     private volatile bool _realDataSeen;
 
     private float _lastPeak;
+    /// <summary>自适应峰值（相对归一化用）：让各频段都有明显起伏</summary>
+    private float _adaptivePeak;
 
     /// <summary>最近一次抓到的真实音频峰值（用于 UI 判断是否有真实数据）</summary>
     public float LastPeak => Volatile.Read(ref _lastPeak);
@@ -149,6 +151,7 @@ public sealed class SpectrumService : IDisposable
             Array.Clear(_latest);
             Array.Clear(_smoothed);
             _realDataSeen = false;
+            _adaptivePeak = 0f;
             _frameCount = 0;
             Volatile.Write(ref _lastPeak, 0f);
             LastError = null;
@@ -284,7 +287,8 @@ public sealed class SpectrumService : IDisposable
                     var v = 0.5 + 0.5 * Math.Sin(phase);
                     var envelope = Math.Exp(-i / 14.0);              // 低频高、高频低，像真的
                     var target = isPlaying ? (float)(0.15 + 0.55 * v * envelope) : 0f;
-                    _smoothed[i] += (target - _smoothed[i]) * Smoothing;
+                    var d = target - _smoothed[i];
+                    _smoothed[i] += d * (d > 0 ? 0.55f : 0.40f);
                     bars[i] = _smoothed[i];
                 }
             }
@@ -296,7 +300,9 @@ public sealed class SpectrumService : IDisposable
             for (var i = 0; i < BarCount; i++)
             {
                 var target = isPlaying ? _latest[i] : 0f;
-                _smoothed[i] += (target - _smoothed[i]) * Smoothing;
+                var delta = target - _smoothed[i];
+                // 非对称平滑：上升快（0.55）、回落也快（0.40）→ 每 30ms 一帧，约 4~6 帧落底
+                _smoothed[i] += delta * (delta > 0 ? 0.55f : 0.40f);
                 bars[i] = Math.Clamp(_smoothed[i], 0, 1);
             }
         }
@@ -357,23 +363,46 @@ public sealed class SpectrumService : IDisposable
 
             Fft(_re, _im, FftSize);
 
-            // 32 个频段：每个 band 取一段幅度谱的平均（与参考实现同构）
-            var binsPerBar = (FftSize / 2) / BarCount;
-            if (binsPerBar < 1) binsPerBar = 1;
-
-            Span<float> levels = stackalloc float[BarCount];
+            // 频段映射：**对数频率**（40Hz → 15kHz）。
+            // 之前是线性等宽分桶（512/32=16 bin/bar）：能量全挤在头两三根，后面高频桶几乎永远 0
+            // → 看起来「只有三四根在动」。对数分布后低/中/高频各占约 1/3 的柱子。
+            const double fMin = 40.0, fMax = 15000.0;
+            const double sampleRate = 48000.0; // AudioGraph 默认输出采样率
+            var half = FftSize / 2;
+            Span<float> mags = stackalloc float[BarCount];
+            var peakMag = 0f;
             for (var b = 0; b < BarCount; b++)
             {
+                var f0 = fMin * Math.Pow(fMax / fMin, (double)b / BarCount);
+                var f1 = fMin * Math.Pow(fMax / fMin, (double)(b + 1) / BarCount);
+                var i0 = Math.Clamp((int)(f0 / sampleRate * FftSize), 1, half - 1);
+                var i1 = Math.Clamp((int)Math.Ceiling(f1 / sampleRate * FftSize), i0 + 1, half);
                 var sum = 0f;
-                for (var j = 0; j < binsPerBar; j++)
-                {
-                    var idx = b * binsPerBar + j + 1;
-                    if (idx >= FftSize / 2) break;
+                for (var idx = i0; idx < i1; idx++)
                     sum += (float)Math.Sqrt(_re[idx] * _re[idx] + _im[idx] * _im[idx]);
+                // 高频倾斜补偿（粉红噪声补偿）：音乐能量天然随频率下降，
+                // 不补的话高频柱子永远很矮 —— 只看得见低频"三四根在动"。
+                var center = Math.Sqrt(f0 * f1);
+                mags[b] = (float)(sum / (i1 - i0) * Math.Min(5.0, Math.Pow(center / 500.0, 0.30)));
+                if (mags[b] > peakMag) peakMag = mags[b];
+            }
+
+            // 相对归一化（自适应峰值）+ 平方根压缩：让高频也有明显起伏，幅度能顶到接近满格
+            Span<float> levels = stackalloc float[BarCount];
+            if (peakMag > 1e-4f)
+            {
+                _adaptivePeak = Math.Max(peakMag, _adaptivePeak * 0.985f);
+                // 用「本帧最大」归一化：每帧至少一根顶到满格，不会被历史峰值长期压低
+                var norm = peakMag;
+                for (var b = 0; b < BarCount; b++)
+                {
+                    var rel = Math.Max(0f, mags[b] / norm);
+                    levels[b] = Math.Clamp((float)Math.Pow(rel, 0.55) * 1.05f, 0f, 1f);
                 }
-                var mag = sum / binsPerBar * 5000f; // 与参考实现同一标定
-                var db = mag > 0 ? (float)(20 * Math.Log10(mag)) - 40f : -80f;
-                levels[b] = Math.Clamp((db + 40f) / 40f, 0f, 1f);
+            }
+            else
+            {
+                for (var b = 0; b < BarCount; b++) levels[b] = 0f;
             }
 
             lock (_gate)

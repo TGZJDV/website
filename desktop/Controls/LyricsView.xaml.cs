@@ -1,3 +1,4 @@
+using System.IO;
 using FamousMusic.Desktop.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -40,6 +41,10 @@ public sealed partial class LyricsView : UserControl
 
         /// <summary>非逐字行的文本块（逐字行为 null）</summary>
         public TextBlock? Block { get; init; }
+        /// <summary>逐行行的缩放变换（激活时 pop 动效）</summary>
+        public ScaleTransform? BlockScale { get; init; }
+        /// <summary>最近一次成为当前行的时刻（TickCount64，逐行动效用）</summary>
+        public long ActiveSinceTicks { get; set; }
 
         /// <summary>逐字行的词容器（非逐字行为 null）</summary>
         public WrapPanel? Wrap { get; init; }
@@ -74,8 +79,8 @@ public sealed partial class LyricsView : UserControl
     private readonly DispatcherQueueTimer? _resumeTimer;
     private readonly DispatcherQueueTimer? _frameTimer;
 
-    private readonly SolidColorBrush _primary;
-    private readonly SolidColorBrush _text;
+    private Brush _primary;
+    private Brush _text;
     private readonly SolidColorBrush _muted;
 
     private Lyrics _lyrics = new() { Lines = new List<LyricLine>(), Raw = "" };
@@ -83,6 +88,8 @@ public sealed partial class LyricsView : UserControl
     private bool _programmaticScroll;
     private bool _userScrolling;
     private DateTimeOffset _resumeAt;
+    private bool _showTranslation = true;
+    private string _paletteKey = "default";
 
     public LyricsView()
     {
@@ -111,6 +118,123 @@ public sealed partial class LyricsView : UserControl
         _primary = LookupBrush("AppPrimaryBrush", Microsoft.UI.Colors.DodgerBlue);
         _text = LookupBrush("AppTextBrush", Microsoft.UI.Colors.WhiteSmoke);
         _muted = LookupBrush("AppMutedBrush", Microsoft.UI.Colors.Gray);
+
+        // 恢复上次的歌词配色
+        try
+        {
+            if (File.Exists(PaletteStorePath))
+            {
+                var saved = File.ReadAllText(PaletteStorePath).Trim();
+                var p = Palettes.FirstOrDefault(x => x.Key == saved);
+                if (p != null) { _paletteKey = p.Key; _primary = BuildPaletteBrush(p); }
+                if (File.Exists(TranslationStorePath))
+                    _showTranslation = File.ReadAllText(TranslationStorePath).Trim() != "0";
+            }
+        }
+        catch { }
+    }
+
+    // ================= 歌词配色（含渐变色） =================
+
+    /// <summary>一个歌词配色预设；From/To 相同 = 纯色，不同 = 线性渐变</summary>
+    public sealed record LyricPalette(string Key, string Name, string From, string To);
+
+    public static readonly LyricPalette[] Palettes =
+    {
+        new("default", "默认蓝", "#0EA5E9", "#0EA5E9"),
+        new("grad-blue-violet", "渐变 · 蓝→紫", "#38BDF8", "#A78BFA"),
+        new("grad-pink-orange", "渐变 · 粉→橙", "#F472B6", "#FB923C"),
+        new("grad-cyan-green", "渐变 · 青→绿", "#22D3EE", "#34D399"),
+        new("rose", "玫红", "#F43F5E", "#F43F5E"),
+        new("gold", "金色", "#F59E0B", "#F59E0B"),
+        new("mint", "薄荷", "#2DD4BF", "#2DD4BF"),
+    };
+
+    private static string PaletteStorePath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FamousMusic", "lyrics_palette.txt");
+    private static string TranslationStorePath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FamousMusic", "lyrics_translation.txt");
+
+    public string PaletteKey => _paletteKey;
+
+    /// <summary>当前配色的两个色值（光谱 / 频谱取色用）</summary>
+    public (Windows.UI.Color From, Windows.UI.Color To) CurrentPaletteColors()
+    {
+        var p = Palettes.FirstOrDefault(x => x.Key == _paletteKey) ?? Palettes[0];
+        return (ParseHex(p.From), ParseHex(p.To));
+    }
+
+    /// <summary>当前歌词是否带译文（没有就不显示「译文」开关）</summary>
+    public bool HasTranslation => _lyrics.Lines.Any(l => !string.IsNullOrWhiteSpace(l.Translation));
+
+    private static Windows.UI.Color ParseHex(string hex)
+    {
+        var h = hex.TrimStart('#');
+        return Windows.UI.Color.FromArgb(255,
+            Convert.ToByte(h.Substring(0, 2), 16),
+            Convert.ToByte(h.Substring(2, 2), 16),
+            Convert.ToByte(h.Substring(4, 2), 16));
+    }
+
+    private static Brush BuildPaletteBrush(LyricPalette p)
+    {
+        if (string.Equals(p.From, p.To, StringComparison.OrdinalIgnoreCase))
+            return new SolidColorBrush(ParseHex(p.From));
+        var g = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 0.35),
+        };
+        g.GradientStops.Add(new GradientStop { Color = ParseHex(p.From), Offset = 0 });
+        g.GradientStops.Add(new GradientStop { Color = ParseHex(p.To), Offset = 1 });
+        return g;
+    }
+
+    /// <summary>切换歌词配色（含渐变色），立即生效并持久化</summary>
+    public void ApplyPaletteKey(string key)
+    {
+        var p = Palettes.FirstOrDefault(x => x.Key == key);
+        if (p == null) return;
+        _paletteKey = p.Key;
+        _primary = BuildPaletteBrush(p);
+        foreach (var v in _visuals)
+        {
+            foreach (var c in v.Cells) c.Fill.Foreground = _primary;
+            if (v.Block != null && v.IsActive) v.Block.Foreground = _primary;
+        }
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(PaletteStorePath)!);
+            File.WriteAllText(PaletteStorePath, p.Key);
+        }
+        catch { }
+    }
+
+    // ================= 译文显示开关 =================
+
+    public bool ShowTranslation => _showTranslation;
+
+    /// <summary>显示 / 隐藏译文（立即生效并持久化）；返回切换后的状态</summary>
+    public bool ToggleTranslation()
+    {
+        _showTranslation = !_showTranslation;
+        ApplyTranslationVisibility();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(TranslationStorePath)!);
+            File.WriteAllText(TranslationStorePath, _showTranslation ? "1" : "0");
+        }
+        catch { }
+        return _showTranslation;
+    }
+
+    private void ApplyTranslationVisibility()
+    {
+        foreach (var v in _visuals)
+        {
+            if (v.TranslationBlock != null)
+                v.TranslationBlock.Visibility = _showTranslation ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private static SolidColorBrush LookupBrush(string key, Windows.UI.Color fallback)
@@ -207,6 +331,7 @@ public sealed partial class LyricsView : UserControl
                     Foreground = _text,
                     Opacity = 0.72,
                     Margin = new Thickness(0, 2, 0, 0),
+                    Visibility = _showTranslation ? Visibility.Visible : Visibility.Collapsed,
                 };
             }
 
@@ -217,6 +342,7 @@ public sealed partial class LyricsView : UserControl
             };
 
             TextBlock? block = null;
+            ScaleTransform? blockScale = null;
             WrapPanel? wrap = null;
             var cells = new List<WordCell>();
 
@@ -277,19 +403,56 @@ public sealed partial class LyricsView : UserControl
             }
             else
             {
-                block = new TextBlock
+                // 逐行（无逐字时间轴）：整行当成一个「大词」——
+                // 底色层 + 主色层叠放，按行内时间比例从左到右裁切填充，并带轻弹入缩放。
+                // 两个 TextBlock 都按文字实际宽度居中（MaxWidth 限宽换行），
+                // 这样 Clip 的宽度 = 文字宽度，填充才跟文字对得上（居中铺满整列会偏）。
+                var maxW = LinesPanel.ActualWidth > 100 ? Math.Max(200, LinesPanel.ActualWidth - 30) : 620;
+                var baseText = new TextBlock
                 {
+                    Text = line.Text,
                     TextWrapping = TextWrapping.Wrap,
                     MaxLines = 2,
-                    // 超过两行直接裁切，不要省略号
                     TextTrimming = TextTrimming.None,
                     TextAlignment = TextAlignment.Center,
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    MaxWidth = maxW,
                     FontSize = NormalFontSize,
                     Foreground = _text,
-                    Text = line.Text,
                 };
-                root.Children.Add(block);
+                var fillText = new TextBlock
+                {
+                    Text = line.Text,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxLines = 2,
+                    TextTrimming = TextTrimming.None,
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    MaxWidth = maxW,
+                    FontSize = NormalFontSize,
+                    Foreground = _primary,
+                    IsHitTestVisible = false,
+                };
+                var clip = new RectangleGeometry { Rect = new Rect(0, 0, 0, 0) };
+                fillText.Clip = clip;
+                var scale = new ScaleTransform { ScaleX = 1, ScaleY = 1 };
+                var cell = new Grid
+                {
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    RenderTransform = scale,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                };
+                cell.Children.Add(baseText);
+                cell.Children.Add(fillText);
+                cells.Add(new WordCell
+                {
+                    Root = cell,
+                    Base = baseText,
+                    Fill = fillText,
+                    Clip = clip,
+                    Scale = scale,
+                });
+                root.Children.Add(cell);
             }
 
             if (translationBlock != null) root.Children.Add(translationBlock);
@@ -298,6 +461,7 @@ public sealed partial class LyricsView : UserControl
             {
                 Root = root,
                 Block = block,
+                BlockScale = blockScale,
                 Wrap = wrap,
                 TranslationBlock = translationBlock,
                 Line = line,
@@ -329,6 +493,7 @@ public sealed partial class LyricsView : UserControl
         ApplyPosition(pos);
     }
 
+    private int _dbgFrames;
     private void ApplyPosition(TimeSpan position)
     {
         var idx = _lyrics.IndexAt(position);
@@ -349,6 +514,7 @@ public sealed partial class LyricsView : UserControl
         {
             var v = _visuals[idx];
             if (v.Cells.Count > 0) UpdateKaraoke(v, position, LineEndFor(idx));
+            else UpdateLineAnim(v);
         }
     }
 
@@ -393,6 +559,34 @@ public sealed partial class LyricsView : UserControl
 
     private void UpdateKaraoke(LineVisual visual, TimeSpan position, TimeSpan lineEnd)
     {
+        // 逐行行：整行作为一个整体 —— 按「行开始 → 行结束」比例填充，进入时轻 pop
+        if (!visual.Line.IsWordTimed)
+        {
+            if (visual.Cells.Count == 0) return;
+            var cell = visual.Cells[0];
+            var s0 = visual.Line.Time.TotalMilliseconds;
+            var e0 = lineEnd.TotalMilliseconds;
+            var frac = e0 <= s0
+                ? (position.TotalMilliseconds >= s0 ? 1.0 : 0.0)
+                : Math.Clamp((position.TotalMilliseconds - s0) / (e0 - s0), 0.0, 1.0);
+            // 轻弹入：进入该行后的前 300ms 缩放 0.955 → 1（easeOutBack 轻微过冲 +2%）
+            var t = (float)Math.Clamp((position.TotalMilliseconds - s0) / 300.0, 0.0, 1.0);
+            var sc = 0.955f + 0.045f * EaseOutBack(t);
+            if (Math.Abs(cell.Scale.ScaleX - sc) > 0.0005)
+            {
+                cell.Scale.ScaleX = sc;
+                cell.Scale.ScaleY = sc;
+            }
+            var w0 = cell.Root.ActualWidth;
+            var h0 = cell.Root.ActualHeight;
+            if (w0 <= 0 || h0 <= 0) return;
+            var cw = w0 * frac;
+            var r0 = cell.Clip.Rect;
+            if (Math.Abs(r0.Width - cw) > 0.01 || Math.Abs(r0.Height - h0) > 0.01)
+                cell.Clip.Rect = new Rect(0, 0, cw, h0);
+            return;
+        }
+
         var words = visual.Line.Segments;
         var posMs = position.TotalMilliseconds;
         var lineEndMs = lineEnd.TotalMilliseconds;
@@ -436,16 +630,46 @@ public sealed partial class LyricsView : UserControl
         }
     }
 
+    /// <summary>
+    /// 逐行（非逐字）行的动效：成为当前行时 easeOutBack 弹入（0.94→1，轻微过冲）+ 透明度渐显。
+    /// 与逐字行的卡拉OK动效对应 —— 没有逐字时间轴时，整行作为一个整体做入场动画。
+    /// </summary>
+    private void UpdateLineAnim(LineVisual visual)
+    {
+        if (visual.Block == null || visual.BlockScale == null) return;
+        var elapsed = (Environment.TickCount64 - visual.ActiveSinceTicks) / 1000.0; // ms
+        var t = (float)Math.Clamp(elapsed / 300.0, 0.0, 1.0);
+        var pop = easeOutBackLocal(t); // 0 → 1（带过冲）
+        var scale = 0.94f + 0.06f * pop;   // 0.94 → 1.0（过冲时略 >1）
+        if (Math.Abs(visual.BlockScale.ScaleX - scale) > 0.0005)
+        {
+            visual.BlockScale.ScaleX = scale;
+            visual.BlockScale.ScaleY = scale;
+        }
+        var op = 0.45 + 0.55 * Math.Min(1.0, elapsed / 220.0);
+        if (Math.Abs(visual.Block.Opacity - op) > 0.01) visual.Block.Opacity = op;
+    }
+
+    private static float easeOutBackLocal(float t)
+    {
+        if (t <= 0f) return 0f;
+        if (t >= 1f) return 1f;
+        const float c1 = 1.70158f;
+        const float c3 = c1 + 1f;
+        var p = t - 1f;
+        return 1f + c3 * p * p * p + c1 * p * p;
+    }
     // ---------------- 行样式 ----------------
 
     private void ApplyLineStyle(LineVisual visual, bool isCurrent)
     {
         visual.IsActive = isCurrent;
+        if (isCurrent) visual.ActiveSinceTicks = Environment.TickCount64;
 
-        if (visual.Wrap != null)
+        if (visual.Cells.Count > 0)
         {
             var fs = isCurrent ? CurrentFontSize : NormalFontSize;
-            var weight = isCurrent ? WeightBold : WeightNormal;
+            var weight = isCurrent ? (visual.Line.IsWordTimed ? WeightBold : WeightSemiBold) : WeightNormal;
             foreach (var c in visual.Cells)
             {
                 c.Base.FontSize = fs;
