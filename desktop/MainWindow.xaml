@@ -27,18 +27,21 @@
 
     <Grid x:Name="RootGrid" Background="{StaticResource AppSurfaceBrush}">
         <Grid.RowDefinitions>
+            <RowDefinition Height="36" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Border x:Name="WindowBackdrop" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed" />
         <!-- 顶部氛围光（主色极淡渐变，纯色背景也有纵深；不参与命中测试） -->
-        <Border Grid.RowSpan="2" IsHitTestVisible="False"
+        <Border Grid.RowSpan="3" IsHitTestVisible="False"
                 Background="{StaticResource AppAmbientBrush}" />
+        <!-- 正在播放页：整窗背景（模糊封面 + 暗色遮罩）—— 覆盖到控制栏区域，和页面背景连成一片 -->
+        <Border x:Name="WindowBackdrop" Grid.RowSpan="3" IsHitTestVisible="False" Visibility="Collapsed" />
+        <Border x:Name="WindowBackdropScrim" Grid.RowSpan="3" Background="#5A121212" IsHitTestVisible="False" Visibility="Collapsed" />
 
         <!-- ==================== 主体：NavigationView ==================== -->
         <NavigationView
             x:Name="NavView"
-            Grid.Row="0"
+            Grid.Row="1"
             PaneDisplayMode="Left"
             OpenPaneLength="228"
             IsBackButtonVisible="Collapsed"
@@ -149,7 +152,7 @@
         </NavigationView>
 
         <!-- ==================== 底部播放条（毛玻璃 + 悬浮圆角） ==================== -->
-        <Border x:Name="PlayerBar" Grid.Row="1"
+        <Border x:Name="PlayerBar" Grid.Row="2"
                 Background="{StaticResource AppPlayerBarAcrylicBrush}"
                 BorderBrush="{StaticResource AppGlassHairlineBrush}"
                 BorderThickness="1"
@@ -282,5 +285,8 @@
                 </StackPanel>
             </Grid>
         </Border>
+
+        <!-- 自绘标题栏（ExtendsContentIntoTitleBar）：透明、可拖动，和页面背景融为一体 -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="36" Background="Transparent" />
     </Grid>
 </Window>

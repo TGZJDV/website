@@ -107,9 +107,9 @@
 
     <Grid>
         <!-- 背景：模糊的歌曲封面（CoverBackdrop 生成的小图放大） -->
-        <Border x:Name="BackdropImage" Background="Transparent" />
+        <Border x:Name="BackdropImage" Visibility="Collapsed" Background="Transparent" />
         <!-- 暗色遮罩：保证文字可读 -->
-        <Border Background="#5A121212" />
+        <Border Visibility="Collapsed" Background="#5A121212" />
         <!-- 频谱：藏在底部（低分辨率 WriteableBitmap 放大 → 自带模糊感） -->
         <Image x:Name="SpectrumImage" Stretch="UniformToFill" VerticalAlignment="Bottom"
                Height="460" Opacity="0.8" IsHitTestVisible="False" />

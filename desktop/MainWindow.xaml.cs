@@ -41,6 +41,8 @@ public sealed partial class MainWindow : Window
         TrySetAppIcon();
         TrySetBackdrop();
         TryResize();
+        // 真正透明标题栏：把内容延伸到标题栏区域，用自绘的可拖动条替代系统标题栏
+        try { ExtendsContentIntoTitleBar = true; SetTitleBar(AppTitleBar); } catch { }
         ApplyDarkTitleBar();
         HookSeekSlider();
         UpdatePaneFooter();
@@ -311,6 +313,7 @@ public sealed partial class MainWindow : Window
         {
             WindowBackdrop.Background = brush;
             WindowBackdrop.Visibility = brush != null ? Visibility.Visible : Visibility.Collapsed;
+            WindowBackdropScrim.Visibility = brush != null ? Visibility.Visible : Visibility.Collapsed;
         }
         catch { }
     }
