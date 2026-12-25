@@ -2,32 +2,52 @@ using FamousMusic.Desktop.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 
 namespace FamousMusic.Desktop.Controls;
 
 /// <summary>
-/// 歌词渲染控件（逐行 + 逐字）。
+/// 歌词渲染控件（逐行 + 逐字 + 译文）。
 ///
-/// 设计要点（对照 docs/client-contracts.md 1.1）：
-///  * <see cref="LyricLine.IsWordTimed"/> 的行用 <see cref="Run"/> 逐片段上色：
-///    已唱完的片段主色（#0EA5E9）、当前片段加粗、未唱的保持正文色。
-///  * 逐行行按行高亮：当前行字号放大 + 主色，上下行半透明。
-///  * 当前行自动居中滚动；用户滚轮/拖动后 4 秒恢复跟随。
-///  * 长行 <c>MaxLines=2 + TextTrimming=None</c>：两行内换行，超出裁切、不显示省略号。
+/// 动效与手机端（Android NowPlayingScreen.kt · KaraokeWordLine）保持一致：
+///  * 当前逐字行：每个词独立渲染（双层文本：底色 + 主色），主色**按时间比例从左到右填充**；
+///    正在唱的词平滑放大 1.0 → 1.12（easeOutBack 弹出 + easeOutCubic 回落），换词时回弹；
+///  * 已唱完的词保持主色，未唱的词保持正文色；非当前行不缩放、不填充；
+///  * 逐字行每个词独立换行、整行水平居中（WrapPanel）；
+///  * 当前行自动居中滚动；用户滚轮/拖动后 4 秒恢复跟随；
+///  * 译文显示在原文下方（更小、更淡），不参与计时；
+///  * 末词结束时间：下一句 5 秒内用下一句开始，否则本行开始 +5 秒（同手机端 1.1.53）。
 ///  * 纯文本歌词（无时间轴）整段换行展示，不做同步。
 /// </summary>
 public sealed partial class LyricsView : UserControl
 {
+    /// <summary>一个词（逐字片段）的运行时视觉对象</summary>
+    private sealed class WordCell
+    {
+        public required Grid Root { get; init; }
+        public required TextBlock Base { get; init; }
+        public required TextBlock Fill { get; init; }
+        public required RectangleGeometry Clip { get; init; }
+        public required ScaleTransform Scale { get; init; }
+    }
+
     /// <summary>一行的运行时视觉对象</summary>
     private sealed class LineVisual
     {
-        public required TextBlock Block { get; init; }
+        /// <summary>整行的容器（原文 + 可选的译文）</summary>
+        public required StackPanel Root { get; init; }
+
+        /// <summary>非逐字行的文本块（逐字行为 null）</summary>
+        public TextBlock? Block { get; init; }
+
+        /// <summary>逐字行的词容器（非逐字行为 null）</summary>
+        public WrapPanel? Wrap { get; init; }
+
+        public List<WordCell> Cells { get; } = new();
+        public TextBlock? TranslationBlock { get; init; }
         public required LyricLine Line { get; init; }
-        public List<Run> Runs { get; } = new();
-        /// <summary>上一次高亮的片段下标（-2 = 尚未应用，-1 = 行还没开始唱）</summary>
-        public int LastSegment { get; set; } = -2;
+        public bool IsActive { get; set; }
     }
 
     // 字体粗细：直接构造 Windows.UI.Text.FontWeight，避免不同命名空间下的 FontWeights 类歧义
@@ -39,12 +59,20 @@ public sealed partial class LyricsView : UserControl
     private const double NormalFontSize = 16;
     private const double CurrentFontSize = 21;
     private const double PlainFontSize = 15;
+    private const double TranslationFontSize = 14;
+    private const double CurrentTranslationFontSize = 16;
+
+    // 逐词动效参数（与手机端 KaraokeWordLine 完全一致的常量）
+    private const double WordScaleAmount = 0.12;   // 1.0 → 1.12
+    private const double WordPopInMs = 130;        // 进入该词的弹出时长
+    private const double WordPopOutMs = 170;       // 该词唱完后的回落时长
 
     private static readonly TimeSpan ResumeDelay = TimeSpan.FromSeconds(4);
 
     private readonly List<LineVisual> _visuals = new();
     private readonly DispatcherQueue? _ui;
     private readonly DispatcherQueueTimer? _resumeTimer;
+    private readonly DispatcherQueueTimer? _frameTimer;
 
     private readonly SolidColorBrush _primary;
     private readonly SolidColorBrush _text;
@@ -67,6 +95,17 @@ public sealed partial class LyricsView : UserControl
             _resumeTimer.Interval = TimeSpan.FromMilliseconds(500);
             _resumeTimer.IsRepeating = true;
             _resumeTimer.Tick += (_, _) => ResumeFollowIfDue();
+        }
+
+        // 逐词动效需要帧级刷新（手机端是 60fps 的 draw 阶段读取位置）；
+        // 桌面端用 16ms 的 DispatcherQueueTimer 驱动当前逐字行。
+        _frameTimer = _ui?.CreateTimer();
+        if (_frameTimer != null)
+        {
+            _frameTimer.Interval = TimeSpan.FromMilliseconds(16);
+            _frameTimer.IsRepeating = true;
+            _frameTimer.Tick += (_, _) => OnFrame();
+            _frameTimer.Start();
         }
 
         _primary = LookupBrush("AppPrimaryBrush", Microsoft.UI.Colors.DodgerBlue);
@@ -152,49 +191,146 @@ public sealed partial class LyricsView : UserControl
 
         foreach (var line in timed)
         {
-            var block = new TextBlock
+            // 译文：显示在原文下面（更小、更淡）。融合歌词合并后 line.Translation 非空。
+            TextBlock? translationBlock = null;
+            if (!string.IsNullOrWhiteSpace(line.Translation))
             {
-                TextWrapping = TextWrapping.Wrap,
-                MaxLines = 2,
-                // 超过两行直接裁切，不要省略号（手机端也是两行内换行）
-                TextTrimming = TextTrimming.None,
-                TextAlignment = TextAlignment.Left,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                FontSize = NormalFontSize,
-                Foreground = _text,
+                translationBlock = new TextBlock
+                {
+                    Text = line.Translation,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxLines = 3,
+                    TextTrimming = TextTrimming.None,
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    FontSize = TranslationFontSize,
+                    Foreground = _text,
+                    Opacity = 0.72,
+                    Margin = new Thickness(0, 2, 0, 0),
+                };
+            }
+
+            var root = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(0, 3, 0, 3),
             };
 
-            var visual = new LineVisual { Block = block, Line = line };
+            TextBlock? block = null;
+            WrapPanel? wrap = null;
+            var cells = new List<WordCell>();
 
             if (line.IsWordTimed)
             {
-                // 逐字行：每个片段一个 Run，后续按播放进度改颜色/粗细
+                // 逐字行：**每个词一个 Grid**（双层 TextBlock 叠放：底色 + 主色裁切填充）→
+                // 这样每个词可以独立缩放（ScaleTransform）与独立填充（Clip 宽度）。
+                wrap = new WrapPanel
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalSpacing = 0,
+                    VerticalSpacing = 0,
+                };
+
                 foreach (var seg in line.Segments)
                 {
-                    var run = new Run { Text = seg.Text, Foreground = _text, FontWeight = WeightNormal };
-                    block.Inlines.Add(run);
-                    visual.Runs.Add(run);
+                    var baseText = new TextBlock
+                    {
+                        Text = seg.Text,
+                        Foreground = _text,
+                        FontSize = NormalFontSize,
+                        FontWeight = WeightNormal,
+                    };
+                    var fillText = new TextBlock
+                    {
+                        Text = seg.Text,
+                        Foreground = _primary,
+                        FontSize = NormalFontSize,
+                        FontWeight = WeightNormal,
+                        IsHitTestVisible = false,
+                    };
+                    var clip = new RectangleGeometry { Rect = new Rect(0, 0, 0, 0) };
+                    fillText.Clip = clip;
+
+                    var scale = new ScaleTransform { ScaleX = 1, ScaleY = 1 };
+                    var cell = new Grid
+                    {
+                        RenderTransformOrigin = new Point(0.5, 0.5),
+                        RenderTransform = scale,
+                    };
+                    // TextBlock 的 DesiredSize 会吃掉尾随空格 → 按片段是否以空白结尾补一个间隔，
+                    // 否则会出现 "Lovingindanger" 这种词粘在一起的情况。
+                    var endsWithSpace = seg.Text.Length > 0 && char.IsWhiteSpace(seg.Text[^1]);
+                    cell.Margin = new Thickness(0, 0, endsWithSpace ? 6 : 2, 0);
+                    cell.Children.Add(baseText);
+                    cell.Children.Add(fillText);
+                    wrap.Children.Add(cell);
+                    cells.Add(new WordCell
+                    {
+                        Root = cell,
+                        Base = baseText,
+                        Fill = fillText,
+                        Clip = clip,
+                        Scale = scale,
+                    });
                 }
+                root.Children.Add(wrap);
             }
             else
             {
-                block.Text = line.Text;
+                block = new TextBlock
+                {
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxLines = 2,
+                    // 超过两行直接裁切，不要省略号
+                    TextTrimming = TextTrimming.None,
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    FontSize = NormalFontSize,
+                    Foreground = _text,
+                    Text = line.Text,
+                };
+                root.Children.Add(block);
             }
 
+            if (translationBlock != null) root.Children.Add(translationBlock);
+
+            var visual = new LineVisual
+            {
+                Root = root,
+                Block = block,
+                Wrap = wrap,
+                TranslationBlock = translationBlock,
+                Line = line,
+            };
+            visual.Cells.AddRange(cells);
+
             ApplyLineStyle(visual, isCurrent: false);
-            LinesPanel.Children.Add(block);
+            LinesPanel.Children.Add(root);
             _visuals.Add(visual);
         }
     }
 
     /// <summary>
-    /// 由播放进度驱动：找当前行 → 换高亮 / 逐字上色 / 自动居中滚动。
-    /// 由页面在 PlayerService.PositionChanged 里调用（250ms 一次）。
+    /// 由播放进度驱动（页面 250ms 回调；逐字行另有 16ms 帧定时器）。
     /// </summary>
     public void UpdatePosition(TimeSpan position)
     {
         if (_visuals.Count == 0) return;
+        ApplyPosition(position);
+    }
 
+    /// <summary>帧定时器：读取播放器实时位置，逐帧更新当前逐字行的填充与缩放</summary>
+    private void OnFrame()
+    {
+        if (!IsLoaded || _visuals.Count == 0) return;
+        TimeSpan pos;
+        try { pos = PlayerService.Current.Position; }
+        catch { return; }
+        ApplyPosition(pos);
+    }
+
+    private void ApplyPosition(TimeSpan position)
+    {
         var idx = _lyrics.IndexAt(position);
         if (idx != _currentIndex)
         {
@@ -204,15 +340,15 @@ public sealed partial class LyricsView : UserControl
             if (old >= 0 && old < _visuals.Count) ApplyLineStyle(_visuals[old], isCurrent: false);
             if (idx >= 0 && idx < _visuals.Count)
             {
-                var visual = _visuals[idx];
-                ApplyLineStyle(visual, isCurrent: true);
-                ApplyWordColors(visual, position, LineEndFor(idx), force: true);
+                ApplyLineStyle(_visuals[idx], isCurrent: true);
                 if (!_userScrolling) RequestCenterOn(idx);
             }
         }
-        else if (idx >= 0 && idx < _visuals.Count)
+
+        if (idx >= 0 && idx < _visuals.Count)
         {
-            ApplyWordColors(_visuals[idx], position, LineEndFor(idx), force: false);
+            var v = _visuals[idx];
+            if (v.Cells.Count > 0) UpdateKaraoke(v, position, LineEndFor(idx));
         }
     }
 
@@ -233,63 +369,112 @@ public sealed partial class LyricsView : UserControl
         return limit;
     }
 
-    // ---------------- 行样式 / 逐字样式 ----------------
+    // ---------------- 逐词卡拉OK动效（对齐手机端 KaraokeWordLine） ----------------
+
+    /// <summary>easeOutBack：先冲过头再回弹（q 弹的关键，c1=1.70158）</summary>
+    private static float EaseOutBack(float t)
+    {
+        if (t <= 0f) return 0f;
+        if (t >= 1f) return 1f;
+        const float c1 = 1.70158f;
+        const float c3 = c1 + 1f;
+        var p = t - 1f;
+        return 1f + c3 * p * p * p + c1 * p * p;
+    }
+
+    /// <summary>easeOutCubic：平滑回落</summary>
+    private static float EaseOutCubic(float t)
+    {
+        if (t <= 0f) return 0f;
+        if (t >= 1f) return 1f;
+        var p = 1f - t;
+        return 1f - p * p * p;
+    }
+
+    private void UpdateKaraoke(LineVisual visual, TimeSpan position, TimeSpan lineEnd)
+    {
+        var words = visual.Line.Segments;
+        var posMs = position.TotalMilliseconds;
+        var lineEndMs = lineEnd.TotalMilliseconds;
+
+        for (var i = 0; i < visual.Cells.Count && i < words.Count; i++)
+        {
+            var cell = visual.Cells[i];
+            var startMs = words[i].Time.TotalMilliseconds;
+            // 最后一个词的结束 = 行结束时间（下一行开始 / 本行+5s），不再是一到就算唱完
+            var endMs = i + 1 < words.Count ? words[i + 1].Time.TotalMilliseconds : lineEndMs;
+
+            // ① 词内填充进度：按时间比例从左到右
+            var fraction = endMs <= startMs
+                ? (posMs >= startMs ? 1.0 : 0.0)
+                : Math.Clamp((posMs - startMs) / (endMs - startMs), 0.0, 1.0);
+
+            // ② 正在唱的词放大：进入该词 easeOutBack 弹出，唱完 easeOutCubic 回落
+            var into = (float)Math.Clamp((posMs - startMs) / WordPopInMs, 0.0, 1.0);
+            var leave = (float)Math.Clamp((posMs - endMs) / WordPopOutMs, 0.0, 1.0);
+            var pop = EaseOutBack(into) * (1f - EaseOutCubic(leave));
+            var scale = 1f + (float)WordScaleAmount * pop;
+
+            if (Math.Abs(cell.Scale.ScaleX - scale) > 0.0005)
+            {
+                cell.Scale.ScaleX = scale;
+                cell.Scale.ScaleY = scale;
+            }
+
+            // ③ 主色层按 fraction 裁切（词内填充）
+            var w = cell.Root.ActualWidth;
+            var h = cell.Root.ActualHeight;
+            if (w <= 0 || h <= 0)
+            {
+                // 刚切换行、字体变化尚未重新布局：等下一帧
+                continue;
+            }
+            var clipW = w * fraction;
+            var rect = cell.Clip.Rect;
+            if (Math.Abs(rect.Width - clipW) > 0.01 || Math.Abs(rect.Height - h) > 0.01)
+                cell.Clip.Rect = new Rect(0, 0, clipW, h);
+        }
+    }
+
+    // ---------------- 行样式 ----------------
 
     private void ApplyLineStyle(LineVisual visual, bool isCurrent)
     {
-        visual.Block.FontSize = isCurrent ? CurrentFontSize : NormalFontSize;
-        visual.Block.FontWeight = isCurrent ? WeightSemiBold : WeightNormal;
-        visual.Block.Opacity = isCurrent ? 1.0 : 0.45;
+        visual.IsActive = isCurrent;
 
-        if (visual.Runs.Count > 0)
+        if (visual.Wrap != null)
         {
-            // 逐字行：非当前行统一回正文色；当前行交给 ApplyWordColors
-            if (!isCurrent)
+            var fs = isCurrent ? CurrentFontSize : NormalFontSize;
+            var weight = isCurrent ? WeightBold : WeightNormal;
+            foreach (var c in visual.Cells)
             {
-                foreach (var run in visual.Runs)
+                c.Base.FontSize = fs;
+                c.Fill.FontSize = fs;
+                c.Base.FontWeight = weight;
+                c.Fill.FontWeight = weight;
+                c.Root.Opacity = isCurrent ? 1.0 : 0.45;
+                if (!isCurrent)
                 {
-                    run.Foreground = _text;
-                    run.FontWeight = WeightNormal;
+                    // 非当前行：不缩放、不填充
+                    c.Scale.ScaleX = 1;
+                    c.Scale.ScaleY = 1;
+                    c.Clip.Rect = new Rect(0, 0, 0, 0);
                 }
-                visual.LastSegment = -2;
             }
-            return;
+        }
+        else if (visual.Block != null)
+        {
+            visual.Block.FontSize = isCurrent ? CurrentFontSize : NormalFontSize;
+            visual.Block.FontWeight = isCurrent ? WeightSemiBold : WeightNormal;
+            visual.Block.Opacity = isCurrent ? 1.0 : 0.45;
+            visual.Block.Foreground = isCurrent ? _primary : _text;
         }
 
-        visual.Block.Foreground = isCurrent ? _primary : _text;
-    }
-
-    private void ApplyWordColors(LineVisual visual, TimeSpan position, TimeSpan lineEnd, bool force)
-    {
-        if (visual.Runs.Count == 0) return;
-
-        // 到达该行结束时间 → 全部片段视为「已唱完」（主色、不加粗），不再把最后一个词一直当"当前词"
-        var finished = position >= lineEnd;
-        var current = finished ? visual.Runs.Count : visual.Line.SegmentIndexAt(position);
-        if (!force && current == visual.LastSegment) return;
-        visual.LastSegment = current;
-
-        for (var i = 0; i < visual.Runs.Count && i < visual.Line.Segments.Count; i++)
+        if (visual.TranslationBlock != null)
         {
-            var run = visual.Runs[i];
-            if (i < current)
-            {
-                // 已唱完：主色
-                run.Foreground = _primary;
-                run.FontWeight = WeightMedium;
-            }
-            else if (i == current)
-            {
-                // 当前片段：主色 + 加粗
-                run.Foreground = _primary;
-                run.FontWeight = WeightBold;
-            }
-            else
-            {
-                // 还没唱：正文色
-                run.Foreground = _text;
-                run.FontWeight = WeightNormal;
-            }
+            visual.TranslationBlock.FontSize = isCurrent ? CurrentTranslationFontSize : TranslationFontSize;
+            visual.TranslationBlock.FontWeight = isCurrent ? WeightMedium : WeightNormal;
+            visual.TranslationBlock.Opacity = isCurrent ? 0.95 : 0.5;
         }
     }
 
@@ -304,7 +489,7 @@ public sealed partial class LyricsView : UserControl
     private void CenterOn(int index)
     {
         if (index < 0 || index >= _visuals.Count) return;
-        var block = _visuals[index].Block;
+        var block = _visuals[index].Root;
         try
         {
             var pos = block.TransformToVisual(LinesPanel).TransformPoint(new Windows.Foundation.Point(0, 0));

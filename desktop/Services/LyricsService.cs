@@ -34,6 +34,12 @@ public sealed class LyricLine
     /// <summary>逐字片段（空 = 逐行行 / 纯文本行）</summary>
     public IReadOnlyList<LyricSegment> Segments { get; init; } = Array.Empty<LyricSegment>();
 
+    /// <summary>
+    /// 译文（可选）。融合歌词里「原文行 + 同时间戳的译文行」解析后合并到这里；
+    /// 译文只显示在原文下方，不参与逐字/高亮计时（对齐 Android LrcLine.translation）。
+    /// </summary>
+    public string? Translation { get; init; }
+
     /// <summary>该行是否是逐字行（至少一个片段）</summary>
     public bool IsWordTimed => Segments.Count > 0;
 
@@ -271,6 +277,58 @@ public static class LyricsService
     }
 
     /// <summary>
+    /// 合并同一时间戳的「原文行 + 译文行」（对齐 Android Lrc.kt mergeTranslations）：
+    ///   * 主行 = 有逐字标签的那行（否则取更长的）；
+    ///   * 其余行的文本拼成 <see cref="LyricLine.Translation"/>。
+    /// 这样「带翻译的逐字歌词」= 原文逐字 + 译文显示在下方，高亮/滚动只认原文这一条。
+    /// </summary>
+    private static List<LyricLine> MergeSameTimeTranslations(List<LyricLine> sorted)
+    {
+        if (sorted.Count < 2) return sorted;
+        var output = new List<LyricLine>(sorted.Count);
+        var i = 0;
+        while (i < sorted.Count)
+        {
+            var cur = sorted[i];
+            var j = i + 1;
+            while (j < sorted.Count && sorted[j].Time == cur.Time) j++;
+            if (j == i + 1)
+            {
+                output.Add(cur);
+                i = j;
+                continue;
+            }
+
+            var main = cur;
+            var best = (cur.IsWordTimed ? 10000 : 0) + cur.Text.Length;
+            for (var k = i + 1; k < j; k++)
+            {
+                var score = (sorted[k].IsWordTimed ? 10000 : 0) + sorted[k].Text.Length;
+                if (score > best) { best = score; main = sorted[k]; }
+            }
+
+            var parts = new List<string>();
+            for (var k = i; k < j; k++)
+            {
+                if (ReferenceEquals(sorted[k], main)) continue;
+                var piece = sorted[k].Text.Trim();
+                if (piece.Length > 0) parts.Add(piece);
+            }
+            var translation = parts.Count > 0 ? string.Join("\n", parts) : null;
+
+            output.Add(new LyricLine
+            {
+                Time = main.Time,
+                Text = main.Text,
+                IsTimed = main.IsTimed,
+                Segments = main.Segments,
+                Translation = translation,
+            });
+            i = j;
+        }
+        return output;
+    }
+    /// <summary>
     /// 解析 LRC 文本（含 Enhanced LRC 逐字标签）。永不抛异常（脏数据最多解析出空列表）。
     /// </summary>
     public static Lyrics Parse(string? raw)
@@ -328,7 +386,10 @@ public static class LyricsService
         {
             // 稳定排序：同一时间点的多行保持原顺序
             var sorted = timed.OrderBy(l => l.Time.Ticks).ToList();
-            return new Lyrics { Lines = sorted, Raw = raw };
+            // 同时间戳合并成「原文 + 译文」一行（对齐手机端 Lrc.kt 的 mergeTranslations）。
+            // 不合并的话：融合歌词里原文行与译文行是同一时间戳的两条独立行，
+            // 高亮会在原文 / 译文之间来回跳，还会多出一条纯中文的"当前行"。
+            return new Lyrics { Lines = MergeSameTimeTranslations(sorted), Raw = raw };
         }
 
         if (plain.Count > 0)
