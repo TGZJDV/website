@@ -205,10 +205,21 @@ public sealed partial class LyricsView : UserControl
         var c0 = ParseHex(p.From);
         var c1 = ParseHex(p.To);
         if (string.Equals(p.From, p.To, StringComparison.OrdinalIgnoreCase)) return new SolidColorBrush(c0);
-        // 对齐移动端：每个词都用整条配色的 linearGradient，方向 (0,0) → (w,h) 即对角线（左上→右下）
+        Windows.UI.Color Lerp(Windows.UI.Color a, Windows.UI.Color b, double t) => Windows.UI.Color.FromArgb(255,
+            (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
+        // 整行共享一条渐变：第 index/count 个词只取整条渐变的 [i/n, (i+1)/n] 色段（拼起来 = 一整条）
         var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        g.GradientStops.Add(new GradientStop { Color = c0, Offset = 0 });
-        g.GradientStops.Add(new GradientStop { Color = c1, Offset = 1 });
+        if (count <= 1)
+        {
+            g.GradientStops.Add(new GradientStop { Color = c0, Offset = 0 });
+            g.GradientStops.Add(new GradientStop { Color = c1, Offset = 1 });
+        }
+        else
+        {
+            double t0 = (double)index / count, t1 = (double)(index + 1) / count;
+            g.GradientStops.Add(new GradientStop { Color = Lerp(c0, c1, t0), Offset = 0 });
+            g.GradientStops.Add(new GradientStop { Color = Lerp(c0, c1, t1), Offset = 1 });
+        }
         return g;
     }
 

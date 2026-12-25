@@ -38,8 +38,8 @@ public sealed partial class NowPlayingPage : PageBase
     private int _lyricLoadToken;
 
     // ---- 频谱（低分辨率 WriteableBitmap → 放大自带模糊，藏在页面底部） ----
-    private const int SpecBitmapW = 288;
-    private const int SpecBitmapH = 64;
+    private const int SpecBitmapW = 96;
+    private const int SpecBitmapH = 32;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _spectrumTimer;
     private Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap? _specBitmap;
     private byte[]? _specPixels;
@@ -710,6 +710,7 @@ public sealed partial class NowPlayingPage : PageBase
     {
         if (_specBitmap == null) return;
         var frame = SpectrumService.Current.ReadBars(Player.Position, Player.IsPlaying);
+        var n = Math.Min(frame.Bars.Length, SpectrumService.BarCount);
         var w = SpecBitmapW;
         var h = SpecBitmapH;
         if (_specPixels == null) _specPixels = new byte[w * h * 4];
@@ -717,95 +718,63 @@ public sealed partial class NowPlayingPage : PageBase
         var px = _specPixels;
         Array.Clear(px, 0, px.Length);
 
+        // 颜色跟随「歌词配色」（从底到顶 From → To 渐变）
         var (colFrom, colTo) = LyricsArea.CurrentPaletteColors();
-        var n = SpectrumService.BarCount;                     // 72
-        var nb = Math.Min(n, frame.Bars.Length);
-        const float barWFactor = 2.2f;
-        var barW = Math.Max(1.0, w / (n * barWFactor));
-        var gap = (w - barW * n) / (n + 1);
 
-        // 移动端：外层光晕(2.8×宽, α0→0.26) + 内层细条(α0→0.9), 均竖向渐变; 条间留 gap
-        for (var bi = 0; bi < nb; bi++)
+        // 每个 bar 占 w/n 列；底部亮、向上渐隐（二次衰减）→ 像安卓那样「藏在底部」
+        for (var x = 0; x < w; x++)
         {
-            var v = Math.Clamp(frame.Bars[bi], 0f, 1f);
-            var hh = Math.Max(1.5, h * (0.04f + 0.96f * v));
-            var x = gap + bi * (barW + gap);
-            var t = n <= 1 ? 0f : (float)bi / (n - 1);
-            var cr = (byte)(colFrom.R + (colTo.R - colFrom.R) * t);
-            var cg = (byte)(colFrom.G + (colTo.G - colFrom.G) * t);
-            var cb = (byte)(colFrom.B + (colTo.B - colFrom.B) * t);
-
-            var yTop = (int)Math.Round(h - hh);
-
-            // 外层光晕：x-0.9barW .. +2.8barW
-            var ox0 = (int)Math.Round(x - barW * 0.9f);
-            var ox1 = (int)Math.Round(x + barW * 2.8f);
-            var ix0 = (int)Math.Round(x);
-            var ix1 = (int)Math.Round(x + barW);
-            for (var y = yTop; y < h; y++)
+            var bi = Math.Min(n - 1, x * n / w);
+            var v = frame.Bars[bi];
+            if (v <= 0.001f) continue;
+            for (var y = 0; y < h; y++)
             {
-                var tt = (float)(y - yTop) / Math.Max(1f, (h - 1 - yTop));   // 0顶 → 1底
-                for (var xx = Math.Max(0, ox0); xx < Math.Min(w, ox1); xx++)
-                {
-                    var inner = xx >= ix0 && xx < ix1;
-                    var a = inner ? tt * 0.9f : tt * 0.26f;
-                    if (a <= 0.004f) continue;
-                    var idx = (y * w + xx) * 4;
-                    // 取较亮（叠加）的结果
-                    var na = Math.Min(1f, a);
-                    var pr = (byte)(cb * na); var pg = (byte)(cg * na); var pb = (byte)(cr * na);
-                    if (pb > px[idx]) px[idx] = pb;
-                    if (pg > px[idx + 1]) px[idx + 1] = pg;
-                    if (pr > px[idx + 2]) px[idx + 2] = pr;
-                    var pa = (byte)(na * 255);
-                    if (pa > px[idx + 3]) px[idx + 3] = pa;
-                }
+                var fade = (float)(y + 1) / h;
+                fade = (float)Math.Pow(fade, 1.35);
+                var a = Math.Clamp(v * fade * 1.35f, 0f, 1f);
+                if (a <= 0.004f) continue;
+                var t = (float)y / (h - 1);     // 0=顶 1=底
+                var cr = (byte)(colTo.R + (colFrom.R - colTo.R) * t);
+                var cg = (byte)(colTo.G + (colFrom.G - colTo.G) * t);
+                var cb = (byte)(colTo.B + (colFrom.B - colTo.B) * t);
+                var idx = (y * w + x) * 4;
+                // BGRA + 预乘 alpha
+                px[idx] = (byte)(cb * a);
+                px[idx + 1] = (byte)(cg * a);
+                px[idx + 2] = (byte)(cr * a);
+                px[idx + 3] = (byte)(a * 255);
             }
         }
 
-        // 整层模糊（模拟移动端 blur 14dp）：box blur 3×3 两遍
+        // 横向 3 抽头模糊一遍（再叠加放大后的双线性 → 柔和晕开）
         var tmp = _specBlurTmp;
-        for (var pass = 0; pass < 2; pass++)
+        for (var y = 0; y < h; y++)
         {
-            for (var y = 0; y < h; y++)
-                for (var x = 0; x < w; x++)
-                    for (var cch = 0; cch < 4; cch++)
-                    {
-                        int s2 = 0, cnt = 0;
-                        for (var dx = -1; dx <= 1; dx++)
-                        {
-                            var xx = Math.Clamp(x + dx, 0, w - 1);
-                            s2 += px[(y * w + xx) * 4 + cch]; cnt++;
-                        }
-                        tmp[(y * w + x) * 4 + cch] = (byte)(s2 / cnt);
-                    }
-            for (var y = 0; y < h; y++)
-                for (var x = 0; x < w; x++)
-                    for (var cch = 0; cch < 4; cch++)
-                    {
-                        int s2 = 0, cnt = 0;
-                        for (var dy = -1; dy <= 1; dy++)
-                        {
-                            var yy = Math.Clamp(y + dy, 0, h - 1);
-                            s2 += tmp[(yy * w + x) * 4 + cch]; cnt++;
-                        }
-                        px[(y * w + x) * 4 + cch] = (byte)(s2 / cnt);
-                    }
+            for (var x = 0; x < w; x++)
+            {
+                for (var c = 0; c < 4; c++)
+                {
+                    var l = px[(y * w + Math.Max(0, x - 1)) * 4 + c];
+                    var m = px[(y * w + x) * 4 + c];
+                    var rr = px[(y * w + Math.Min(w - 1, x + 1)) * 4 + c];
+                    tmp[(y * w + x) * 4 + c] = (byte)((l + m + rr) / 3);
+                }
+            }
         }
 
         try
         {
             using var stream = _specBitmap.PixelBuffer.AsStream();
-            stream.Write(px, 0, px.Length);
+            stream.Write(tmp, 0, tmp.Length);
             _specBitmap.Invalidate();
         }
         catch { }
 
         if ((_specLogCounter++ % 100) == 0)
         {
-            var mx = 0f; var sum = 0f; var cnt2 = 0;
-            for (var k = 0; k < nb; k++) { if (frame.Bars[k] > mx) mx = frame.Bars[k]; sum += frame.Bars[k]; if (frame.Bars[k] > 0.25f) cnt2++; }
-            Diag.Log("Spec bars max=" + mx.ToString("0.00") + " avg=" + (sum / Math.Max(1, nb)).ToString("0.00") + " active=" + cnt2 + "/" + nb + " real=" + frame.IsReal);
+            var mx = 0f; var sum = 0f; var cnt = 0;
+            for (var i = 0; i < n; i++) { if (frame.Bars[i] > mx) mx = frame.Bars[i]; sum += frame.Bars[i]; if (frame.Bars[i] > 0.25f) cnt++; }
+            Diag.Log("Spec bars max=" + mx.ToString("0.00") + " avg=" + (sum / Math.Max(1, n)).ToString("0.00") + " active=" + cnt + "/" + n + " real=" + frame.IsReal);
         }
     }
 }
