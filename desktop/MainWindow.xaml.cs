@@ -1,3 +1,4 @@
+using System.IO;
 using FamousMusic.Desktop.Pages;
 using FamousMusic.Desktop.Services;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -18,6 +19,8 @@ namespace FamousMusic.Desktop;
 public sealed partial class MainWindow : Window
 {
     private bool _userSeeking;
+    /// <summary>seek 刚提交后的短暂保护期（防止旧位置的回调把滑块弹回去）</summary>
+    private DateTime _seekHoldUntil;
     private string _currentKey = "";
 
     /// <summary>页面缓存：同一 key 复用实例，避免来回切换反复请求接口</summary>
@@ -28,8 +31,11 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
 
         Title = "TGZJDV's Music";
+        TrySetAppIcon();
         TrySetBackdrop();
         TryResize();
+        ApplyDarkTitleBar();
+        HookSeekSlider();
 
         Session.Current.Load();
         // 睡眠定时器的 1 秒计时器跑在 UI 队列上（必须先注入，播放页才能用）
@@ -49,6 +55,67 @@ public sealed partial class MainWindow : Window
 
     // ================= 窗口外观 =================
 
+    /// <summary>
+    /// 给窗口 / 任务栏设置应用图标（exe 图标由 csproj 的 ApplicationIcon 嵌入；
+    /// 这里再显式设一次，确保未打包（WindowsPackageType=None）运行时窗口与任务栏也显示）。
+    /// </summary>
+    private void TrySetAppIcon()
+    {
+        try
+        {
+            var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+            if (File.Exists(ico)) AppWindow.SetIcon(ico);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// 修「窗口标题栏白色」：WinUI 3 的非客户区（标题栏）不跟随 Application.RequestedTheme，
+    /// 系统是浅色主题时会画出白条，和深色界面割裂。这里强制把标题栏所有状态染成深色。
+    /// </summary>
+    private void ApplyDarkTitleBar()
+    {
+        try
+        {
+            var tb = this.AppWindow.TitleBar;
+            var bg = Windows.UI.Color.FromArgb(255, 0x12, 0x12, 0x12);     // AppSurface
+            var fg = Windows.UI.Color.FromArgb(255, 0xF5, 0xF5, 0xF5);     // AppText
+            var dim = Windows.UI.Color.FromArgb(255, 0x8A, 0x8A, 0x8A);
+            var hover = Windows.UI.Color.FromArgb(255, 0x2A, 0x2A, 0x2A);  // AppSurface3
+            var pressed = Windows.UI.Color.FromArgb(255, 0x3A, 0x3A, 0x3A);
+
+            tb.BackgroundColor = bg;
+            tb.ForegroundColor = fg;
+            tb.InactiveBackgroundColor = bg;
+            tb.InactiveForegroundColor = dim;
+            tb.ButtonBackgroundColor = bg;
+            tb.ButtonForegroundColor = fg;
+            tb.ButtonHoverBackgroundColor = hover;
+            tb.ButtonHoverForegroundColor = fg;
+            tb.ButtonPressedBackgroundColor = pressed;
+            tb.ButtonPressedForegroundColor = fg;
+            tb.ButtonInactiveBackgroundColor = bg;
+            tb.ButtonInactiveForegroundColor = dim;
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// 修「进度条拖不动」：Slider 的 Thumb 会把 PointerPressed 标 Handled，
+    /// 且拖动中捕获指针会触发 PointerCaptureLost；处理见 <see cref="SeekSliderHook"/>。
+    /// </summary>
+    private void HookSeekSlider()
+    {
+        SeekSliderHook.Attach(ProgressSlider, () => _userSeeking = true, EndSeek);
+    }
+    /// <summary>松开 / 取消拖动：把最终值提交成一次 seek，并短暂抑制自动回写，避免回弹</summary>
+    private void EndSeek()
+    {
+        if (!_userSeeking) return;
+        _userSeeking = false;
+        _seekHoldUntil = DateTime.UtcNow.AddMilliseconds(700);
+        PlayerService.Current.SeekToFraction(ProgressSlider.Value / 1000.0);
+    }
     private void TrySetBackdrop()
     {
         try { SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt }; }
@@ -149,7 +216,7 @@ public sealed partial class MainWindow : Window
 
         player.PositionChanged += (pos, total) =>
         {
-            if (!_userSeeking && total > TimeSpan.Zero)
+            if (!_userSeeking && DateTime.UtcNow >= _seekHoldUntil && total > TimeSpan.Zero)
                 ProgressSlider.Value = Math.Clamp(pos.TotalMilliseconds / total.TotalMilliseconds * 1000.0, 0, 1000);
             PositionText.Text = Format.Clock(pos);
             if (total > TimeSpan.Zero) DurationText.Text = Format.Clock(total);
@@ -189,18 +256,18 @@ public sealed partial class MainWindow : Window
 
     private void ProgressSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
+        // 拖动过程中实时 seek（_userSeeking 由 HookSeekSlider 的 handledEventsToo 处理器维护）
         if (!_userSeeking) return;
         PlayerService.Current.SeekToFraction(e.NewValue / 1000.0);
     }
 
-    private void ProgressSlider_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _userSeeking = true;
+    // 下面三个 XAML 事件保留为空实现：真正的按下 / 松开捕获改由 HookSeekSlider 负责
+    // （Thumb 会把 PointerPressed 标为 Handled，普通事件处理收不到）。
+    private void ProgressSlider_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) { }
 
-    private void ProgressSlider_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _userSeeking = false;
+    private void ProgressSlider_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) { }
 
-    private void ProgressSlider_PointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-        => _userSeeking = false;
+    private void ProgressSlider_PointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) { }
 
     private void VolumeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
         => PlayerService.Current.SetVolume(e.NewValue);

@@ -21,7 +21,7 @@
 
 #define MyAppName "TGZJDV's Music"
 #define MyAppShortName "FamousMusic"
-#define MyAppVersion "1.2.2"
+#define MyAppVersion "1.2.3"
 #define MyAppPublisher "TGZJDV"
 #define MyAppURL "https://music.tgzjdv.cn"
 #define MyAppExeName "FamousMusic.exe"
@@ -75,6 +75,9 @@ DisableProgramGroupPage=yes
 OutputDir=Output
 OutputBaseFilename={#MyAppShortName}_v{#MyAppVersion}_安装程序
 
+; 安装程序自身 / 卸载程序图标（与 exe 图标一致）
+SetupIconFile=Assets\AppIcon.ico
+
 ; 压缩
 Compression=lzma2/max
 SolidCompression=yes
@@ -111,9 +114,9 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Source: "{#PublishDir}*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\Assets\AppIcon.ico"
 Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\Assets\AppIcon.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent

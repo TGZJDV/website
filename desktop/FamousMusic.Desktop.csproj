@@ -50,6 +50,8 @@
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefaultLanguage>zh-CN</DefaultLanguage>
+    <!-- 应用图标：exe / 任务栏 / 资源管理器 -->
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <!-- 见文件头注释 (2)：为 dotnet build 补上 VS 才有的 AppxPackage MSBuild 任务目录 -->
@@ -62,6 +64,13 @@
   <!-- 见文件头注释 (3)：把 _logs 等草稿目录挡在 XAML/编译 glob 之外。
        坑：XamlCompiler 对这些文件是**静默失败**（exit 1、零错误信息），
        所以除了 Remove，还必须保证 _logs/ 下不残留任何 .xaml 草稿。 -->
+  <!-- 运行期给窗口 / 任务栏显式设置图标用（AppWindow.SetIcon），随输出目录复制 -->
+  <ItemGroup>
+    <Content Include="Assets\AppIcon.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
   <ItemGroup>
     <Page Remove="_logs\**" />
     <None Remove="_logs\**" />

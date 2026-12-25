@@ -206,14 +206,31 @@ public sealed partial class LyricsView : UserControl
             {
                 var visual = _visuals[idx];
                 ApplyLineStyle(visual, isCurrent: true);
-                ApplyWordColors(visual, position, force: true);
+                ApplyWordColors(visual, position, LineEndFor(idx), force: true);
                 if (!_userScrolling) RequestCenterOn(idx);
             }
         }
         else if (idx >= 0 && idx < _visuals.Count)
         {
-            ApplyWordColors(_visuals[idx], position, force: false);
+            ApplyWordColors(_visuals[idx], position, LineEndFor(idx), force: false);
         }
+    }
+
+    /// <summary>
+    /// 一行「逐字填充」的结束时间（与手机端 1.1.53 同步的规则）：
+    ///   下一句在 5 秒内 → 用下一句的开始时间；
+    ///   下一句超过 5 秒（间奏 / 结尾）→ 本行开始 +5 秒。
+    /// </summary>
+    private TimeSpan LineEndFor(int idx)
+    {
+        var line = _lyrics.Lines[idx];
+        var limit = line.Time + TimeSpan.FromSeconds(5);
+        if (idx + 1 < _lyrics.Lines.Count)
+        {
+            var next = _lyrics.Lines[idx + 1];
+            if (next.IsTimed && next.Time > line.Time && next.Time < limit) limit = next.Time;
+        }
+        return limit;
     }
 
     // ---------------- 行样式 / 逐字样式 ----------------
@@ -242,11 +259,13 @@ public sealed partial class LyricsView : UserControl
         visual.Block.Foreground = isCurrent ? _primary : _text;
     }
 
-    private void ApplyWordColors(LineVisual visual, TimeSpan position, bool force)
+    private void ApplyWordColors(LineVisual visual, TimeSpan position, TimeSpan lineEnd, bool force)
     {
         if (visual.Runs.Count == 0) return;
 
-        var current = visual.Line.SegmentIndexAt(position);
+        // 到达该行结束时间 → 全部片段视为「已唱完」（主色、不加粗），不再把最后一个词一直当"当前词"
+        var finished = position >= lineEnd;
+        var current = finished ? visual.Runs.Count : visual.Line.SegmentIndexAt(position);
         if (!force && current == visual.LastSegment) return;
         visual.LastSegment = current;
 

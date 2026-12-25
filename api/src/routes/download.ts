@@ -76,17 +76,17 @@ const RELEASES: Release[] = [
     name: 'Windows',
     subtitle: '桌面客户端 · WinUI 3 + .NET 8',
     available: true,
-    version: '1.1.54',
-    versionCode: 56,
-    size: 18544277,
+    version: '1.2.3',
+    versionCode: 5,
+    size: 45725799,
     minOs: 'Windows 10 1809 (x64) 及以上',
-    publishedAt: '2026-12-11',
+    publishedAt: '2026-12-25',
     // 绝对 URL：指向下面的 302 签名跳转端点（安装包本体在 OSS，不进 Pages）
     file: 'https://api.tgzjdv.cn/api/download/windows-installer',
-    sha256: '4b9ca00668dc6a1d0f4284498acb8e4214223fb068f01a29e9132c01cb0c5c2b',
+    sha256: '33f90602b58069551616a59fe3cd5fdf6ca0dfdb9bf968e1d7b1eeaf10a78a18',
     installNote:
       '下载后直接双击运行安装程序（自动创建开始菜单与桌面快捷方式，可卸载）。已内置 .NET 8 + Windows App SDK 运行时与 VC++ 运行库，无需另外安装；首次启动若出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。',
-    ossKey: 'installers/FamousMusic-1.2.2-setup.exe',
+    ossKey: 'installers/FamousMusic-1.2.3-setup.exe',
   },
   {
     id: 'ios',

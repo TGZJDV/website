@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using FamousMusic.Desktop.Data;
@@ -131,10 +132,64 @@ public static class LyricsService
 
     private static readonly Lyrics Empty = new() { Lines = new List<LyricLine>(), Raw = "" };
 
-    /// <summary>清空缓存（重新登录 / 上传新歌 / 保存新歌词后必须调用）</summary>
+    /// <summary>歌词**磁盘**缓存目录：%LOCALAPPDATA%\FamousMusic\lyrics_cache\&lt;songId&gt;.lrc</summary>
+    private static readonly string CacheDir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "FamousMusic", "lyrics_cache");
+
+    private static string CacheFile(int songId) => Path.Combine(CacheDir, songId + ".lrc");
+
+    private static string? ReadDisk(int songId)
+    {
+        try
+        {
+            var f = CacheFile(songId);
+            return File.Exists(f) ? File.ReadAllText(f) : null;
+        }
+        catch { return null; }
+    }
+
+    private static void WriteDisk(int songId, string raw)
+    {
+        try
+        {
+            Directory.CreateDirectory(CacheDir);
+            var f = CacheFile(songId);
+            var tmp = f + ".tmp";
+            File.WriteAllText(tmp, raw);
+            File.Move(tmp, f, overwrite: true);
+        }
+        catch { /* 磁盘缓存失败不影响主流程 */ }
+    }
+
+    /// <summary>
+    /// 只读本地缓存（内存 → 磁盘）。没有则返回 null。
+    /// 用于界面「秒开」：切歌 / 冷启动先用缓存把歌词铺上，再静默刷新。
+    /// 空 Lyrics（确认无歌词）也是有效缓存。
+    /// </summary>
+    public static Lyrics? TryGetCached(int songId)
+    {
+        lock (Cache)
+        {
+            if (Cache.TryGetValue(songId, out var hit)) return hit;
+        }
+        var raw = ReadDisk(songId);
+        if (raw == null) return null;
+        var parsed = Parse(raw);
+        lock (Cache) Cache[songId] = parsed;
+        return parsed;
+    }
+
+    /// <summary>清空缓存（重新登录 / 上传新歌 / 保存新歌词后必须调用）——内存 + 磁盘一起清</summary>
     public static void ClearCache()
     {
         lock (Cache) Cache.Clear();
+        try
+        {
+            if (Directory.Exists(CacheDir))
+                foreach (var f in Directory.GetFiles(CacheDir)) File.Delete(f);
+        }
+        catch { }
     }
 
     /// <summary>
@@ -143,12 +198,11 @@ public static class LyricsService
     /// </summary>
     public static async Task<Lyrics> GetAsync(int songId, bool forceReload = false)
     {
+        // ① 内存 / 磁盘缓存命中直接返回（离线也能看）
         if (!forceReload)
         {
-            lock (Cache)
-            {
-                if (Cache.TryGetValue(songId, out var hit)) return hit;
-            }
+            var hit = TryGetCached(songId);
+            if (hit != null) return hit;
         }
 
         await Gate.WaitAsync();
@@ -156,10 +210,8 @@ public static class LyricsService
         {
             if (!forceReload)
             {
-                lock (Cache)
-                {
-                    if (Cache.TryGetValue(songId, out var hit)) return hit;
-                }
+                var hit = TryGetCached(songId);
+                if (hit != null) return hit;
             }
 
             Lyrics result;
@@ -167,11 +219,13 @@ public static class LyricsService
             {
                 var raw = await Session.Current.Api.LyricsAsync(songId);
                 result = Parse(raw);
+                WriteDisk(songId, raw);          // 持久化（纯文本几 KB，很便宜）
             }
             catch (ApiException ex) when (ex.Status == 404)
             {
                 // 后端对「没有 lyrics_key」的歌返回 404 {"error":"暂无歌词"}：这是正常状态，不算错误
                 result = Empty;
+                WriteDisk(songId, "");           // 负缓存也落盘，避免反复 404
             }
 
             lock (Cache) Cache[songId] = result;

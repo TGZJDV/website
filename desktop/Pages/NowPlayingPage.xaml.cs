@@ -25,6 +25,10 @@ public sealed partial class NowPlayingPage : PageBase
 
     private bool _wired;
     private bool _userSeeking;
+    /// <summary>seek 刚提交后的短暂保护期（防止旧位置的回调把滑块弹回去）</summary>
+    private DateTime _seekHoldUntil;
+    /// <summary>当前 LyricsArea 显示的歌词属于哪首歌（防切歌后上一首的歌词残留）</summary>
+    private int _lyricsSongId = -1;
     private bool _savingLyric;
     private bool _candidatesLoading;
     private int _candidatesSongId = -1;
@@ -38,6 +42,7 @@ public sealed partial class NowPlayingPage : PageBase
     {
         InitializeComponent();
         CandidateList.ItemsSource = _candidates;
+        HookSeekSlider();
     }
 
     private bool IsAdmin => Session.User?.IsAdmin == 1;
@@ -92,11 +97,12 @@ public sealed partial class NowPlayingPage : PageBase
 
     private void OnPositionChanged(TimeSpan position, TimeSpan total)
     {
-        if (!_userSeeking && total > TimeSpan.Zero)
+        if (!_userSeeking && DateTime.UtcNow >= _seekHoldUntil && total > TimeSpan.Zero)
             SeekSlider.Value = Math.Clamp(position.TotalMilliseconds / total.TotalMilliseconds * 1000.0, 0, 1000);
         PositionText.Text = Format.Clock(position);
         if (total > TimeSpan.Zero) DurationText.Text = Format.Clock(total);
-        LyricsArea.UpdatePosition(position);
+        // 只让「属于当前歌」的歌词跟随进度（切歌瞬间不拿旧歌词跑位置）
+        if (_lyricsSongId == (Player.CurrentSong?.Id ?? -1)) LyricsArea.UpdatePosition(position);
     }
 
     // ================= 歌曲信息 =================
@@ -148,18 +154,35 @@ public sealed partial class NowPlayingPage : PageBase
 
         if (song == null)
         {
+            _lyricsSongId = -1;
             LyricsArea.ShowHint("未在播放");
             LyricMetaText.Text = "";
             return;
         }
 
-        LyricsArea.ShowHint("正在加载歌词…");
-        LyricMetaText.Text = "加载中…";
+        _lyricsSongId = song.Id;
+
+        // ① 先拿「内存 / 磁盘」缓存：有就立刻铺上（秒开，离线也能看），不再闪"暂无歌词"
+        var cached = LyricsService.TryGetCached(song.Id);
+        if (cached != null)
+        {
+            LyricsArea.SetLyrics(cached, "这首歌还没有歌词");
+            LyricsArea.UpdatePosition(Player.Position);
+            LyricMetaText.Text = cached.IsEmpty
+                ? "无歌词"
+                : $"{cached.Lines.Count(l => l.IsTimed)} 行" + (cached.HasWordTiming ? " · 逐字" : "");
+        }
+        else
+        {
+            LyricsArea.ShowHint("歌词加载中…");
+            LyricMetaText.Text = "加载中…";
+        }
 
         try
         {
             var lyrics = await LyricsService.GetAsync(song.Id);
-            if (token != _lyricLoadToken) return;
+            // ② 竞态保护：回来时如果已经切到别的歌，直接丢弃（否则会显示成另一首）
+            if (token != _lyricLoadToken || Player.CurrentSong?.Id != song.Id) return;
 
             LyricsArea.SetLyrics(lyrics, "这首歌还没有歌词");
             LyricsArea.UpdatePosition(Player.Position);
@@ -169,9 +192,13 @@ public sealed partial class NowPlayingPage : PageBase
         }
         catch (Exception ex)
         {
-            if (token != _lyricLoadToken) return;
-            LyricsArea.ShowHint("歌词加载失败：" + DescribeError(ex));
-            LyricMetaText.Text = "";
+            if (token != _lyricLoadToken || Player.CurrentSong?.Id != song.Id) return;
+            // 有缓存时不要用报错盖掉已显示的内容（离线也能看）
+            if (cached == null)
+            {
+                LyricsArea.ShowHint("歌词加载失败：" + DescribeError(ex));
+                LyricMetaText.Text = "";
+            }
         }
     }
 
@@ -358,11 +385,28 @@ public sealed partial class NowPlayingPage : PageBase
             : (Brush)Application.Current.Resources["AppPrimaryBrush"];
     }
 
-    private void SeekSlider_PointerPressed(object sender, PointerRoutedEventArgs e) => _userSeeking = true;
+    /// <summary>
+    /// 修「进度条拖不动」：Slider 的 Thumb 会把 PointerPressed 标 Handled，
+    /// 且拖动中捕获指针会触发 PointerCaptureLost；处理见 <see cref="SeekSliderHook"/>。
+    /// </summary>
+    private void HookSeekSlider()
+    {
+        SeekSliderHook.Attach(SeekSlider, () => _userSeeking = true, EndSeek);
+    }
+    private void EndSeek()
+    {
+        if (!_userSeeking) return;
+        _userSeeking = false;
+        _seekHoldUntil = DateTime.UtcNow.AddMilliseconds(700);
+        Player.SeekToFraction(SeekSlider.Value / 1000.0);
+    }
 
-    private void SeekSlider_PointerReleased(object sender, PointerRoutedEventArgs e) => _userSeeking = false;
+    // 下面三个 XAML 事件保留为空实现：真正捕获由 HookSeekSlider 负责
+    private void SeekSlider_PointerPressed(object sender, PointerRoutedEventArgs e) { }
 
-    private void SeekSlider_PointerCaptureLost(object sender, PointerRoutedEventArgs e) => _userSeeking = false;
+    private void SeekSlider_PointerReleased(object sender, PointerRoutedEventArgs e) { }
+
+    private void SeekSlider_PointerCaptureLost(object sender, PointerRoutedEventArgs e) { }
 
     private void SeekSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
