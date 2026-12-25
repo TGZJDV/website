@@ -68,9 +68,9 @@ public sealed partial class LyricsView : UserControl
     private const double CurrentTranslationFontSize = 16;
 
     // 逐词动效参数（与手机端 KaraokeWordLine 完全一致的常量）
-    private const double WordScaleAmount = 0.12;   // 1.0 → 1.12
-    private const double WordPopInMs = 130;        // 进入该词的弹出时长
-    private const double WordPopOutMs = 170;       // 该词唱完后的回落时长
+    private const double WordScaleAmount = 0.18;
+    private const double WordPopInMs = 160;        // 进入该词的弹出时长
+    private const double WordPopOutMs = 200;       // 该词唱完后的回落时长
 
     private static readonly TimeSpan ResumeDelay = TimeSpan.FromSeconds(4);
 
@@ -204,16 +204,11 @@ public sealed partial class LyricsView : UserControl
         var p = Palettes.FirstOrDefault(x => x.Key == _paletteKey) ?? Palettes[0];
         var c0 = ParseHex(p.From);
         var c1 = ParseHex(p.To);
-        if (string.Equals(p.From, p.To, StringComparison.OrdinalIgnoreCase))
-            return new SolidColorBrush(c0);
-        if (count <= 1)
-            return BuildPaletteBrush(p);
-        double t0 = (double)index / count, t1 = (double)(index + 1) / count;
-        Windows.UI.Color Lerp(Windows.UI.Color a, Windows.UI.Color b, double t) => Windows.UI.Color.FromArgb(255,
-            (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
-        var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
-        g.GradientStops.Add(new GradientStop { Color = Lerp(c0, c1, t0), Offset = 0 });
-        g.GradientStops.Add(new GradientStop { Color = Lerp(c0, c1, t1), Offset = 1 });
+        if (string.Equals(p.From, p.To, StringComparison.OrdinalIgnoreCase)) return new SolidColorBrush(c0);
+        // 对齐移动端：每个词都用整条配色的 linearGradient，方向 (0,0) → (w,h) 即对角线（左上→右下）
+        var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        g.GradientStops.Add(new GradientStop { Color = c0, Offset = 0 });
+        g.GradientStops.Add(new GradientStop { Color = c1, Offset = 1 });
         return g;
     }
 
@@ -709,7 +704,7 @@ public sealed partial class LyricsView : UserControl
                 c.Fill.FontSize = fs;
                 c.Base.FontWeight = weight;
                 c.Fill.FontWeight = weight;
-                c.Root.Opacity = isCurrent ? 1.0 : 0.45;
+                c.Root.Opacity = isCurrent ? 1.0 : 0.32;
                 if (!isCurrent)
                 {
                     // 非当前行：不缩放、不填充
