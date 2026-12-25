@@ -111,7 +111,7 @@
         <!-- 暗色遮罩：保证文字可读 -->
         <Border Visibility="Collapsed" Background="#5A121212" />
         <!-- 频谱：藏在底部（低分辨率 WriteableBitmap 放大 → 自带模糊感） -->
-        <Image x:Name="SpectrumImage" Stretch="UniformToFill" VerticalAlignment="Bottom"
+        <Image x:Name="SpectrumImage" Visibility="Collapsed" Stretch="UniformToFill" VerticalAlignment="Bottom"
                Height="460" Opacity="0.8" IsHitTestVisible="False" />
 
         <Grid x:Name="ContentRoot" Padding="28,18,28,14" RowSpacing="10">

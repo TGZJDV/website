@@ -234,11 +234,7 @@ public sealed partial class LyricsView : UserControl
         if (p == null) return;
         _paletteKey = p.Key;
         _primary = BuildPaletteBrush(p);
-        foreach (var v in _visuals)
-        {
-            foreach (var c in v.Cells) c.Fill.Foreground = _primary;
-            if (v.Block != null && v.IsActive) v.Block.Foreground = _primary;
-        }
+        ApplyPaletteToAll();
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(PaletteStorePath)!);
@@ -505,7 +501,7 @@ public sealed partial class LyricsView : UserControl
             };
             visual.Cells.AddRange(cells);
 
-            ApplyLineStyle(visual, isCurrent: false);
+            ApplyLineStyle(visual, isCurrent: false); for (var ci = 0; ci < visual.Cells.Count; ci++) visual.Cells[ci].Fill.Foreground = BrushForCell(ci, visual.Cells.Count);
             LinesPanel.Children.Add(root);
             _visuals.Add(visual);
         }
