@@ -37,6 +37,8 @@
         <!-- 正在播放页：整窗背景（模糊封面 + 暗色遮罩）—— 覆盖到控制栏区域，和页面背景连成一片 -->
         <Border x:Name="WindowBackdrop" Grid.RowSpan="3" IsHitTestVisible="False" Visibility="Collapsed" />
         <Border x:Name="WindowBackdropScrim" Grid.RowSpan="3" Background="#5A121212" IsHitTestVisible="False" Visibility="Collapsed" />
+        <!-- 频谱：整窗底部（含控制栏区域都透出来） -->
+        <Image x:Name="WindowSpectrum" Grid.RowSpan="3" Stretch="UniformToFill" VerticalAlignment="Bottom" Height="460" Opacity="0.8" IsHitTestVisible="False" Visibility="Collapsed" />
 
         <!-- ==================== 主体：NavigationView ==================== -->
         <NavigationView

@@ -302,7 +302,7 @@ public sealed class SpectrumService : IDisposable
                 var target = isPlaying ? _latest[i] : 0f;
                 var delta = target - _smoothed[i];
                 // 非对称平滑：上升快（0.55）、回落也快（0.40）→ 每 30ms 一帧，约 4~6 帧落底
-                _smoothed[i] += delta * (delta > 0 ? 0.55f : 0.07f);
+                _smoothed[i] += delta * (delta > 0 ? 0.22f : 0.12f);
                 bars[i] = Math.Clamp(_smoothed[i], 0, 1);
             }
         }

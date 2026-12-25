@@ -85,31 +85,25 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void ApplyDarkTitleBar()
     {
+        // 注意：ExtendsContentIntoTitleBar=true 时不能再写 TitleBar.BackgroundColor（会抛异常，
+        // 后面的按钮颜色设置就全被跳过 → 右上角三个按钮背景发黑）。这里只设按钮颜色，且逐项 try。
         try
         {
             var tb = this.AppWindow.TitleBar;
-            var bg = Windows.UI.Color.FromArgb(255, 0x12, 0x12, 0x12);     // AppSurface
-            var fg = Windows.UI.Color.FromArgb(255, 0xF5, 0xF5, 0xF5);     // AppText
+            var fg = Windows.UI.Color.FromArgb(255, 0xF5, 0xF5, 0xF5);
             var dim = Windows.UI.Color.FromArgb(255, 0x8A, 0x8A, 0x8A);
-            var hover = Windows.UI.Color.FromArgb(255, 0x2A, 0x2A, 0x2A);  // AppSurface3
-            var pressed = Windows.UI.Color.FromArgb(255, 0x3A, 0x3A, 0x3A);
-
-            tb.BackgroundColor = bg;
-            tb.ForegroundColor = fg;
-            tb.InactiveBackgroundColor = bg;
-            tb.InactiveForegroundColor = dim;
-            tb.ButtonBackgroundColor = bg;
-            tb.ButtonForegroundColor = fg;
-            tb.ButtonHoverBackgroundColor = hover;
-            tb.ButtonHoverForegroundColor = fg;
-            tb.ButtonPressedBackgroundColor = pressed;
-            tb.ButtonPressedForegroundColor = fg;
-            tb.ButtonInactiveBackgroundColor = bg;
-            tb.ButtonInactiveForegroundColor = dim;
+            void TrySet(Action a) { try { a(); } catch { } }
+            TrySet(() => tb.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent);
+            TrySet(() => tb.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent);
+            TrySet(() => tb.ButtonForegroundColor = fg);
+            TrySet(() => tb.ButtonInactiveForegroundColor = dim);
+            TrySet(() => tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(60, 255, 255, 255));
+            TrySet(() => tb.ButtonHoverForegroundColor = fg);
+            TrySet(() => tb.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(90, 255, 255, 255));
+            TrySet(() => tb.ButtonPressedForegroundColor = fg);
         }
         catch { }
     }
-
     /// <summary>
     /// 修「进度条拖不动」：Slider 的 Thumb 会把 PointerPressed 标 Handled，
     /// 且拖动中捕获指针会触发 PointerCaptureLost；处理见 <see cref="SeekSliderHook"/>。
@@ -306,6 +300,16 @@ public sealed partial class MainWindow : Window
         UserFooterButton.Padding = open ? new Thickness(4, 6, 4, 6) : new Thickness(0, 6, 0, 6);
     }
 
+    /// <summary>正在播放页：频谱位图（整窗底部画，控制栏也透明透出）</summary>
+    public void SetWindowSpectrum(Microsoft.UI.Xaml.Media.ImageSource? src)
+    {
+        try
+        {
+            WindowSpectrum.Source = src;
+            WindowSpectrum.Visibility = src != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch { }
+    }
     /// <summary>正在播放页：把同一张模糊封面铺满整个窗口（含底栏区域），其它页传 null 清除</summary>
     public void SetWindowBackdrop(Brush? brush)
     {

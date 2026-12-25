@@ -78,6 +78,7 @@ public sealed partial class NowPlayingPage : PageBase
     public override void OnNavigatedFrom()
     {
         Host?.SetWindowBackdrop(null);
+        Host?.SetWindowSpectrum(null);
         StopSpectrum();
         Unwire();
     }
@@ -656,6 +657,7 @@ public sealed partial class NowPlayingPage : PageBase
         if (_specBitmap != null) return;
         _specBitmap = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(SpecBitmapW, SpecBitmapH);
         SpectrumImage.Source = _specBitmap;
+        Host?.SetWindowSpectrum(_specBitmap);
     }
 
     private void StartSpectrum()
