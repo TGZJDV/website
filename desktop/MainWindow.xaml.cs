@@ -255,6 +255,7 @@ public sealed partial class MainWindow : Window
     {
         NavView.IsPaneVisible = !on;
         BarCoverHost.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        AppTitleBarContent.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 
         // 底栏背景：正在播放页时整条透明（控制按钮"悬浮"在模糊封面上），其它页恢复毛玻璃
         if (_playerBarBg == null) { _playerBarBg = PlayerBar.Background; _playerBarBorder = PlayerBar.BorderBrush; }
@@ -318,6 +319,8 @@ public sealed partial class MainWindow : Window
             WindowBackdrop.Background = brush;
             WindowBackdrop.Visibility = brush != null ? Visibility.Visible : Visibility.Collapsed;
             WindowBackdropScrim.Visibility = brush != null ? Visibility.Visible : Visibility.Collapsed;
+            WindowBottomShade.Visibility = brush != null ? Visibility.Visible : Visibility.Collapsed;
+            WindowTopShade.Visibility = brush != null ? Visibility.Visible : Visibility.Collapsed;
         }
         catch { }
     }

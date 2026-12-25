@@ -194,6 +194,39 @@ public sealed partial class LyricsView : UserControl
         return g;
     }
 
+    /// <summary>
+    /// 整行共享一个渐变的取色：第 index / count 个词只取整条渐变里对应的那一段
+    /// （[index/count, (index+1)/count]）。这样一行里的所有词拼起来就是一条连续渐变，
+    /// 而不是每个词各自从头渐变。
+    /// </summary>
+    private Brush BrushForCell(int index, int count)
+    {
+        var p = Palettes.FirstOrDefault(x => x.Key == _paletteKey) ?? Palettes[0];
+        var c0 = ParseHex(p.From);
+        var c1 = ParseHex(p.To);
+        if (string.Equals(p.From, p.To, StringComparison.OrdinalIgnoreCase))
+            return new SolidColorBrush(c0);
+        if (count <= 1)
+            return BuildPaletteBrush(p);
+        double t0 = (double)index / count, t1 = (double)(index + 1) / count;
+        Windows.UI.Color Lerp(Windows.UI.Color a, Windows.UI.Color b, double t) => Windows.UI.Color.FromArgb(255,
+            (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
+        var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+        g.GradientStops.Add(new GradientStop { Color = Lerp(c0, c1, t0), Offset = 0 });
+        g.GradientStops.Add(new GradientStop { Color = Lerp(c0, c1, t1), Offset = 1 });
+        return g;
+    }
+
+    /// <summary>把当前配色的「整行渐变」套到所有行上</summary>
+    private void ApplyPaletteToAll()
+    {
+        foreach (var v in _visuals)
+        {
+            for (var i = 0; i < v.Cells.Count; i++)
+                v.Cells[i].Fill.Foreground = BrushForCell(i, v.Cells.Count);
+            if (v.Block != null && v.IsActive) v.Block.Foreground = _primary;
+        }
+    }
     /// <summary>切换歌词配色（含渐变色），立即生效并持久化</summary>
     public void ApplyPaletteKey(string key)
     {

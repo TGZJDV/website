@@ -37,7 +37,23 @@
         <!-- 正在播放页：整窗背景（模糊封面 + 暗色遮罩）—— 覆盖到控制栏区域，和页面背景连成一片 -->
         <Border x:Name="WindowBackdrop" Grid.RowSpan="3" IsHitTestVisible="False" Visibility="Collapsed" />
         <Border x:Name="WindowBackdropScrim" Grid.RowSpan="3" Background="#5A121212" IsHitTestVisible="False" Visibility="Collapsed" />
-        <!-- 频谱：整窗底部（含控制栏区域都透出来） -->
+        <!-- 上下渐隐暗角：保证底栏歌名 / 标题栏文字在亮背景上可读 -->
+        <Border x:Name="WindowBottomShade" Grid.RowSpan="3" VerticalAlignment="Bottom" Height="170" IsHitTestVisible="False" Visibility="Collapsed">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#00121212" Offset="0" />
+                    <GradientStop Color="#C8121212" Offset="1" />
+                </LinearGradientBrush>
+            </Border.Background>
+        </Border>
+        <Border x:Name="WindowTopShade" Grid.RowSpan="3" VerticalAlignment="Top" Height="70" IsHitTestVisible="False" Visibility="Collapsed">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#B0121212" Offset="0" />
+                    <GradientStop Color="#00121212" Offset="1" />
+                </LinearGradientBrush>
+            </Border.Background>
+        </Border>        <!-- 频谱：整窗底部（含控制栏区域都透出来） -->
         <Image x:Name="WindowSpectrum" Grid.RowSpan="3" Stretch="UniformToFill" VerticalAlignment="Bottom" Height="460" Opacity="0.8" IsHitTestVisible="False" Visibility="Collapsed" />
 
         <!-- ==================== 主体：NavigationView ==================== -->
@@ -289,6 +305,14 @@
         </Border>
 
         <!-- 自绘标题栏（ExtendsContentIntoTitleBar）：透明、可拖动，和页面背景融为一体 -->
-        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="36" Background="Transparent" />
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="36" Background="Transparent">
+            <StackPanel x:Name="AppTitleBarContent" Orientation="Horizontal" Spacing="8"
+                        Margin="14,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                        IsHitTestVisible="False">
+                <Image Source="ms-appx:///Assets/AppIcon.png" Width="18" Height="18" />
+                <TextBlock Text="TGZJDV's Music" FontSize="12.5"
+                           Foreground="{StaticResource AppTextBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>
