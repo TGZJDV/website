@@ -30,7 +30,7 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-
+        <Border x:Name="WindowBackdrop" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed" />
         <!-- 顶部氛围光（主色极淡渐变，纯色背景也有纵深；不参与命中测试） -->
         <Border Grid.RowSpan="2" IsHitTestVisible="False"
                 Background="{StaticResource AppAmbientBrush}" />

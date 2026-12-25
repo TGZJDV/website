@@ -77,6 +77,7 @@ public sealed partial class NowPlayingPage : PageBase
 
     public override void OnNavigatedFrom()
     {
+        Host?.SetWindowBackdrop(null);
         StopSpectrum();
         Unwire();
     }
@@ -128,6 +129,7 @@ public sealed partial class NowPlayingPage : PageBase
             GenreText.Text = "—";
             CoverImage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             BackdropImage.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            Host?.SetWindowBackdrop(null);
             LyricMetaText.Text = "";
             _candidatesSongId = -1;
             _candidates.Clear();
@@ -442,7 +444,9 @@ public sealed partial class NowPlayingPage : PageBase
         {
             var bmp = await CoverBackdrop.GetAsync(song);
             if (bmp == null || _backdropSongId != song.Id) return;
-            BackdropImage.Background = new ImageBrush { ImageSource = bmp, Stretch = Stretch.UniformToFill };
+            var brush = new ImageBrush { ImageSource = bmp, Stretch = Stretch.UniformToFill };
+            BackdropImage.Background = brush;
+            Host?.SetWindowBackdrop(brush);
         }
         catch { }
     }
@@ -683,7 +687,7 @@ public sealed partial class NowPlayingPage : PageBase
             dq.TryEnqueue(() =>
             {
                 if (gen != _specGen) return;
-                _ = SpectrumService.Current.StopAsync();
+                _ = Task.Run(() => SpectrumService.Current.StopAsync());
             });
         });
     }
@@ -695,7 +699,8 @@ public sealed partial class NowPlayingPage : PageBase
         // 稍微延后：先让播放与歌词渲染完成，避免切歌瞬间两个 AudioGraph 同时创建造成卡顿
         await Task.Delay(600);
         if (Player.CurrentUri != uri) return;
-        try { await SpectrumService.Current.StartAsync(uri); }
+        // 放到后台线程建图（在 UI 线程建 AudioGraph 会卡住界面）
+        try { await Task.Run(() => SpectrumService.Current.StartAsync(uri)); }
         catch (Exception ex) { Diag.Log("spectrum start failed: " + ex.Message); }
     }
 

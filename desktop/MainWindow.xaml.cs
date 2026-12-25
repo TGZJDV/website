@@ -304,6 +304,16 @@ public sealed partial class MainWindow : Window
         UserFooterButton.Padding = open ? new Thickness(4, 6, 4, 6) : new Thickness(0, 6, 0, 6);
     }
 
+    /// <summary>正在播放页：把同一张模糊封面铺满整个窗口（含底栏区域），其它页传 null 清除</summary>
+    public void SetWindowBackdrop(Brush? brush)
+    {
+        try
+        {
+            WindowBackdrop.Background = brush;
+            WindowBackdrop.Visibility = brush != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch { }
+    }
     /// <summary>点击侧栏左下角头像 / 用户名 → 进入「我的」</summary>
     private void UserFooterButton_Click(object sender, RoutedEventArgs e) => NavigateTo("me");
 
